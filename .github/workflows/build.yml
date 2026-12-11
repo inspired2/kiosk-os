@@ -1,8 +1,9 @@
 name: Build ISO
 
 on:
+  workflow_dispatch:
   push:
-    branches: [ master ]
+    branches: [ master, feature/usb-automount ]
     tags: [ 'v*' ]
   pull_request:
     branches: [ master ]
@@ -21,11 +22,13 @@ jobs:
           extra_nix_config: |
             experimental-features = nix-command flakes
 
+      - name: Test USB automount logic
+        run: python3 -m unittest discover -s tests -v
+
       - name: Build ISO
         run: nix build .#iso
 
       - name: Upload ISO artifact
-        if: startsWith(github.ref, 'refs/tags/v')
         uses: actions/upload-artifact@v5
         with:
           name: kiosk-os-iso

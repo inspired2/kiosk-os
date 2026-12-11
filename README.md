@@ -129,3 +129,7 @@ Contributions are welcome! Please read [CONTRIBUTING.md](CONTRIBUTING.md) for co
 ## License
 
 [AGPL-3.0](LICENSE)
+
+### USB automount (feature branch)
+
+Enable `removable_devices=yes` for read-only customer USB mounts. See [USB testing](docs/usb-testing.md) for build, configuration and limitations.

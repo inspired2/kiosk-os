@@ -75,7 +75,7 @@ scheduled_action=Monday-03:00 Tuesday-03:00 Wednesday-03:00 Thursday-03:00 Frida
 
 | Parameter | Values | Default | Description |
 |---|---|---|---|
-| `removable_devices` | `yes`, `no` | `yes` | Allow USB mass storage devices. Keyboards and mice always work |
+| `removable_devices` | `yes`, `no` | `yes` | Automatically mount supported customer USB storage read-only. Keyboards and mice always work |
 | `shutdown_menu` | `yes`, `no` | `yes` | Allow Ctrl+Alt+Del shutdown menu |
 
 ## Remote Configuration
@@ -111,3 +111,23 @@ The config partition (`KIOSK_CFG`) on the internal disk is a separate FAT32 part
 | `admin_ssh` | `yes`, `no` | `no` | Enable SSH access for remote management |
 | `admin_ssh_key` | SSH public key | — | Authorized SSH key for the admin user |
 | `admin_ssh_port` | port number | `22` | *Planned.* SSH port |
+
+## USB uploads
+
+Set `removable_devices=yes` in the effective local or remote configuration. The
+headless `kiosk-usb-automount` system service polls for USB storage and mounts
+supported filesystems (FAT16/FAT32, exFAT, NTFS using the kernel ntfs3 driver) at
+`/run/media/kiosk/USB-<major>-<minor>`. In Chromium's file chooser, open the
+`USB` link in the kiosk user's home directory (`/home/kiosk/USB`), or navigate
+directly to `/run/media/kiosk`. No external file manager or desktop is needed.
+
+Mounts are read-only (`ro,nodev,nosuid,noexec`) and accessible to the kiosk
+user. Multiple drives and partitions are supported. The service detaches its
+mounts after media removal, when `removable_devices=no`, or when it stops.
+It skips disks with KIOSK_OS, KIOSK_CFG, KIOSK_ROOT or KIOSK_EFI labels,
+ISO9660 filesystems, EFI partitions, non-data device mappings, or existing
+mounts outside the USB directory. The live disk installer takes precedence.
+This policy does not disable USB at the kernel level; keyboards and mice work
+as before. Unsupported filesystems and non-USB storage are not mounted.
+
+See [USB testing and limitations](usb-testing.md) before deploying publicly.

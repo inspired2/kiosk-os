@@ -1,0 +1,82 @@
+# USB automount: test release
+
+## Build and configuration
+
+This change is based on source archive commit
+`fba9bdbe2054da34a9917ba7b0319b508580bc3b`.
+
+Build using `nix build .#iso` (Linux x86_64 with Nix and flakes) or push to the
+`feature/usb-automount` branch of the fork. The Build ISO workflow runs the
+Python tests, builds the ISO and uploads `kiosk-os-iso` as a workflow artifact.
+Download the artifact from the Actions run, unpack it and flash the ISO to a
+spare device using your usual method. Do not overwrite your working kiosk until
+validated.
+
+Use the existing configuration mechanism, with at least:
+
+```ini
+connection=wired
+dhcp=yes
+homepage=https://your-kiosk-website.example
+browser_mode=kiosk
+removable_devices=yes
+auto_install=no
+```
+
+Keep your actual homepage, network and remote URL settings. `auto_install=no`
+is a local boot configuration setting; the installer deliberately cannot be
+enabled by a remote configuration. If using a remote config, put
+`removable_devices=yes` in the remote file because it overrides the local one.
+Boot from the newly built ISO or install that version; changing only the text
+configuration on an old image cannot install the new service.
+
+## Acceptance checks (not executed on physical hardware)
+
+1. With the kiosk running, attach a FAT32 drive with images. Wait a few seconds.
+   In your web application open its upload control. Go to Home > USB, or enter
+   `/run/media/kiosk` in the file chooser. Select and upload files.
+2. Repeat with exFAT and a clean NTFS drive, including a multi-partition drive,
+   a drive without a partition table, and a drive connected before boot.
+3. Attach two drives, verify both are visible, and remove/reinsert each. Verify
+   removed directories disappear and rapid reinsertion does not retain stale mounts.
+4. Verify no writable USB mount, no system/boot disk mount in the USB directory,
+   no automount of unsupported filesystems, and no desktop or file manager.
+5. Set `removable_devices=no` in the effective config and reboot. The USB folder
+   should remain empty; keyboard and mouse must continue to function.
+6. Re-test Chromium file selection, upload completion, fullscreen shortcuts,
+   browser crash recovery, session cleanup and the installer flow separately.
+
+For an authorized administrator with shell access (e.g. a development VM):
+
+```sh
+systemctl status kiosk-usb-automount
+journalctl -b -u kiosk-usb-automount --no-pager
+lsblk -o NAME,TRAN,FSTYPE,LABEL,MOUNTPOINTS
+findmnt -rn -o TARGET,SOURCE,FSTYPE,OPTIONS | grep /run/media/kiosk/
+ls -l /home/kiosk/USB/
+```
+
+The original SSH configuration mechanism is not repaired by this change; use
+an administrator-controlled debug image or VM if you lack shell access.
+
+## Validation and limitations
+
+`python3 -m unittest discover -s tests -v` checks the selection policy,
+configuration gating and mount command construction using synthetic devices and
+mocks. This is not a real mount test. The developer environment did not contain
+Nix or physical USB hardware; Nix evaluation, ISO compilation and real browser
+file-picker behavior must be validated on the workflow/target system.
+
+The root service uses the kernel filesystem drivers directly, with no UDisks,
+udiskie, polkit changes or desktop packages. A filesystem can still contain
+malformed or hostile data; read-only/noexec flags are not a complete security
+boundary. Keep the kernel and Chromium updated. The existing NixOS 24.11 pin is
+unchanged and is no longer a supported release; upgrade before public deployment.
+The ordinary Chromium file picker may allow browsing other readable local
+paths. This patch is not a filesystem sandbox or a complete kiosk security audit.
+Also, the existing configuration loader looks for a partition labeled KIOSK_CFG
+without proving it is on the trusted boot disk; protect the boot/config media
+and harden that loader before exposing uncontrolled boot-time USB insertion.
+A USB drive left physically connected stays accessible to subsequent users.
+The idle-session and browser profile implementations are unchanged and have not
+been validated for complete statelessness.
