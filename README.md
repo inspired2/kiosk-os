@@ -54,7 +54,15 @@ See [configs/full.conf](configs/full.conf) for all available options.
 
 ```bash
 sudo dd if=kiosk-os.iso of=/dev/sdX bs=4M status=progress
+sync
 ```
+
+Use the whole USB device for `/dev/sdX`; this overwrites its contents. Images
+built from this USB variant include a 64 MiB FAT32 partition labeled
+`KIOSK_CFG`. Reconnect the drive after flashing and edit `kiosk.conf` at the
+root of that partition, then safely eject. The initial file enables USB file
+uploads and keeps automatic disk installation disabled (`auto_install=no`).
+Set its `homepage` to your application before booting.
 
 ### 4. Boot
 
@@ -64,7 +72,7 @@ Plug the USB stick into your kiosk PC, power on. That's it.
 
 kiosk-os uses a simple `key=value` config format. The config can be:
 
-- **Embedded on the USB stick** (written by the setup wizard)
+- **On the USB stick** (`KIOSK_CFG/kiosk.conf`, created when building the ISO)
 - **Fetched from a URL** on every boot (for fleet management)
 
 ```ini

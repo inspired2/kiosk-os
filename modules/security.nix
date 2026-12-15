@@ -24,6 +24,7 @@
     IncognitoModeAvailability = 1;
     BrowserSignin = 0;
     SyncDisabled = true;
+    BackgroundModeEnabled = false;
     ShowHomeButton = true;
     HomepageIsNewTabPage = true;
     MaximumTabsPerBrowser = 1;

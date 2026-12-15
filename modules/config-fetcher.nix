@@ -52,6 +52,8 @@ let
 
     # 5. Restore local auto_install setting
     if [ -n "$LOCAL_AUTO_INSTALL" ]; then
+      # The local file may still be in use; keep exactly one copy of this key.
+      sed -i '/^auto_install=/d' "$CONFIG_FILE"
       echo "auto_install=$LOCAL_AUTO_INSTALL" >> "$CONFIG_FILE"
     fi
 

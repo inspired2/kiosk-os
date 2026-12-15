@@ -25,6 +25,11 @@ nix build .#iso
 
 The ISO will be at `result/iso/kiosk-os.iso`.
 
+This USB variant appends a 64 MiB FAT32 `KIOSK_CFG` partition containing
+`configs/usb.conf` as `kiosk.conf`. The existing BIOS and UEFI boot entries are
+preserved. Flash the whole image to the whole USB device, not to one partition.
+No additional partition-creation step is needed after `dd`.
+
 ### On macOS (via Docker)
 
 Since NixOS images target x86_64-linux, macOS users need Docker:
@@ -60,6 +65,16 @@ qemu-system-x86_64 -cdrom result/iso/kiosk-os.iso -m 2G -enable-kvm
 
 # Without KVM (slower)
 qemu-system-x86_64 -cdrom result/iso/kiosk-os.iso -m 2G
+```
+
+To test the configuration partition, attach the image as a USB disk rather
+than an optical disc. Use snapshot mode to leave the built image unchanged:
+
+```bash
+qemu-system-x86_64 -m 2G -snapshot \
+  -device qemu-xhci \
+  -drive if=none,id=kioskusb,format=raw,file=result/iso/kiosk-os.iso \
+  -device usb-storage,drive=kioskusb,bootindex=1
 ```
 
 ### Nix REPL

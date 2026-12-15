@@ -42,11 +42,30 @@ timezone=Europe/Berlin
 
 See [configuration.md](configuration.md) for all available parameters.
 
-### 4. Add config to USB stick
+### 4. Edit the config on the USB stick
 
-After flashing, the USB stick has a partition labeled `KIOSK_CFG`. Copy your config file there as `kiosk.conf`.
+Images built with the browser-restart/config-partition fix include a 64 MiB
+FAT32 partition labeled **`KIOSK_CFG`**. After flashing the entire USB device,
+unplug and reconnect it so the host rereads its partition table. Open
+`KIOSK_CFG` and edit the existing **`kiosk.conf`** in its root directory.
+The label is `KIOSK_CFG`, not `KIOSK_CONF`.
 
-Alternatively, host the config on a web server and set `kiosk_config=https://your-server.com/kiosk.conf` — the kiosk will fetch it on every boot.
+The USB image starts with `browser_mode=kiosk`, `removable_devices=yes` and
+`auto_install=no`. Change the homepage and network settings for your kiosk;
+keep these three settings for the live USB upload scenario. Safely eject the
+drive after editing.
+
+Older images did not contain this partition: `dd` copies the image's existing
+partition layout and cannot add it. Rebuild and flash the corrected image.
+The ISO9660 system filesystem remains read-only; edit the separate FAT32
+configuration partition. When using Rufus, select **DD image mode** so the
+partition layout is copied intact.
+
+Alternatively, host the config on a web server and set
+`kiosk_config=https://your-server.com/kiosk.conf` in the local file. The kiosk
+fetches it on every boot. Remote settings replace the local settings except
+for the local-only `auto_install` value, so include `homepage`,
+`browser_mode=kiosk` and `removable_devices=yes` in the remote file too.
 
 ### 5. Boot
 

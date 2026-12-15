@@ -7,7 +7,26 @@ let
     CONFIG_FILE="/etc/kiosk/config"
     HOMEPAGE="https://example.com"
     WALLPAPER=""
+    WALLPAPER_PID=""
     BROWSER_MODE="kiosk"
+
+    cleanup_wallpaper() {
+      local kiosk_exit_status=$?
+      local kiosk_child_pid
+      trap - EXIT
+      if [ -n "$WALLPAPER_PID" ]; then
+        # Only stop our still-running/stopped wallpaper job, not a recycled PID.
+        # This disposable helper must not keep Cage's client pipe open.
+        for kiosk_child_pid in $(jobs -pr) $(jobs -ps); do
+          if [ "$kiosk_child_pid" = "$WALLPAPER_PID" ]; then
+            kill -KILL "$WALLPAPER_PID" 2>/dev/null || true
+          fi
+        done
+        wait "$WALLPAPER_PID" 2>/dev/null || true
+      fi
+      exit "$kiosk_exit_status"
+    }
+    trap cleanup_wallpaper EXIT
 
     # Parse config
     if [ -f "$CONFIG_FILE" ]; then
@@ -33,9 +52,11 @@ let
       ${pkgs.curl}/bin/curl -sL "$WALLPAPER" -o /tmp/wallpaper.jpg 2>/dev/null || true
       if [ -f /tmp/wallpaper.jpg ]; then
         ${pkgs.swaybg}/bin/swaybg -i /tmp/wallpaper.jpg -m fill &
+        WALLPAPER_PID=$!
       fi
     elif [ -f /etc/kiosk/wallpaper-default.jpg ]; then
       ${pkgs.swaybg}/bin/swaybg -i /etc/kiosk/wallpaper-default.jpg -m fill &
+      WALLPAPER_PID=$!
     fi
 
     # Browser mode flags
@@ -45,8 +66,8 @@ let
       *)          MODE_FLAGS="--kiosk" ;;
     esac
 
-    # Launch Chromium
-    exec ${pkgs.chromium}/bin/chromium \
+    # Keep the shell until Chromium exits so the EXIT trap reaps wallpaper.
+    ${pkgs.chromium}/bin/chromium \
       $MODE_FLAGS \
       --no-first-run \
       --noerrdialogs \
@@ -78,6 +99,17 @@ in
     user = "kiosk";
     program = "${kioskStartScript}";
     extraArguments = [ "-d" ];
+  };
+
+  # Closing the last browser window normally ends Chromium and Cage cleanly.
+  # Restart on successful exits too, so the kiosk returns to its homepage.
+  systemd.services.cage-tty1 = {
+    unitConfig.StartLimitIntervalSec = 0;
+    serviceConfig = {
+      Restart = "always";
+      RestartSec = 2;
+      KillMode = "control-group";
+    };
   };
 
   systemd.tmpfiles.rules = [
