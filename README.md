@@ -14,13 +14,16 @@ Existing kiosk solutions like [Porteus Kiosk](https://porteus-kiosk.org/) have m
 - **Remote configuration** — Manage all kiosks from a single config URL
 - **WiFi & Ethernet** — Automatic network setup via config
 - **Domain whitelist** — Restrict browser to approved domains only
-- **Session auto-reset** — Browser resets after configurable idle time
-- **Display power management** — Screen turns off after inactivity, instant wake on touch
-- **USB lockdown** — Block mass storage devices (keyboards/mice still work)
+- **Fresh customer sessions** — Closing the last window or confirming Finish session clears the browser profile
+- **Idle warning** — Optional countdown and Continue button before a session reset
+- **Display power management** — Input-idle screen sleep, daily display hours and a scheduled reboot
+- **Read-only USB uploads** — Customer drives are available through the file chooser; mounting can be disabled
+- **Configurable interface** — Russian/English locale, keyboard layouts, switch shortcut and cursor hiding
 - **Custom wallpaper** — Boot splash and background from URL
 - **Silent boot** — No GRUB menu, no kernel messages, just your logo
 - **SSH admin access** — Optional remote management via SSH key
-- **Automatic security updates** — NixOS handles updates declaratively
+- **Validated configuration** — Local network bootstrap, safe fallback and a redacted effective-settings report
+- **Image-based updates** — Rebuild and deploy an updated image to update the operating system
 - **Fully reproducible** — Same config always builds the exact same image
 
 ## Tech Stack
@@ -28,7 +31,7 @@ Existing kiosk solutions like [Porteus Kiosk](https://porteus-kiosk.org/) have m
 | Component | Choice |
 |---|---|
 | Base OS | [NixOS](https://nixos.org) |
-| Display Server | [Cage](https://github.com/cage-kiosk/cage) (Wayland) |
+| Display Server | [Sway](https://swaywm.org/) with a restricted kiosk configuration (Wayland) |
 | Browser | [Chromium](https://www.chromium.org/) (kiosk mode) |
 | Boot Splash | [Plymouth](https://www.freedesktop.org/wiki/Software/Plymouth/) |
 | Wallpaper | [swaybg](https://github.com/swaywm/swaybg) |
@@ -85,12 +88,18 @@ wifi_password=Secret123
 homepage=https://app.example.com
 whitelist=app.example.com|cdn.example.com
 
-# Security
-disable_navigation_bar=yes
+# Interface and USB
+browser_mode=kiosk
+locale=ru_RU.UTF-8
+primary_keyboard_layout=ru
+secondary_keyboard_layout=us
+keyboard_switch=win_space
+end_session_button=yes
 removable_devices=no
 
 # Power
 session_idle=10
+session_warning=60
 dpms_idle=60
 ```
 
@@ -101,7 +110,7 @@ Full parameter reference: [docs/configuration.md](docs/configuration.md)
 Requires [Nix](https://nixos.org/download.html) with flakes enabled.
 
 ```bash
-git clone https://github.com/lennart-kleymann/kiosk-os.git
+git clone https://github.com/inspired2/kiosk-os.git
 cd kiosk-os
 nix build .#iso
 ```
@@ -118,7 +127,7 @@ qemu-system-x86_64 -cdrom result/iso/kiosk-os.iso -m 2G -enable-kvm
 
 ```
 modules/          NixOS modules (core system configuration)
-scripts/          Runtime scripts (config parser, idle watcher, health check)
+scripts/          Runtime configuration, session controls, USB and installer helpers
 wizard/           Setup wizard (planned)
 configs/          Example configuration files
 docs/             Documentation
@@ -128,7 +137,9 @@ tests/            Automated tests
 
 ## Migrating from Porteus Kiosk
 
-kiosk-os uses a configuration format compatible with Porteus Kiosk. Most parameters work the same way. See [docs/migration-porteus.md](docs/migration-porteus.md) for a detailed migration guide.
+kiosk-os uses a similar `key=value` format, but only the keys in the current
+[configuration reference](docs/configuration.md) are implemented. See
+[docs/migration-porteus.md](docs/migration-porteus.md) before reusing a configuration.
 
 ## Contributing
 
@@ -143,11 +154,26 @@ Contributions are welcome! Please read [CONTRIBUTING.md](CONTRIBUTING.md) for co
 Enable `removable_devices=yes` for read-only customer USB mounts. See [USB testing](docs/usb-testing.md) for build, configuration and limitations.
 
 Closing the last browser window restarts the homepage with a fresh temporary
-browser profile. Russian and English keyboard layouts are available with
-**Win + Space** switching; each new Cage session starts in Russian. See
+browser profile. Russian and English keyboard layouts default to
+**Win + Space** switching; both layouts and the shortcut are configurable, and
+each new browser session starts in the primary layout. See
 [Browser session reset](docs/browser-session-reset.md) for deployment and
 photo-selection and keyboard acceptance checks.
 
 The browser Home button returns to the effective configured `homepage`.
 Chromium's built-in translation prompts are disabled. See
-[Browser configuration](docs/configuration.md#browser) for the navigation behavior.
+[Browser configuration](docs/configuration.md#browser-and-permissions) for the navigation behavior.
+
+### Configurable controls
+
+The `feat/kiosk-config-controls` branch adds native Finish session and idle-warning
+controls, display schedules, browser permissions, networking and optional SSH
+maintenance. These controls use a minimal Sway configuration with no desktop bar,
+terminal launcher or workspace/exit shortcuts. The existing `cage-tty1.service`
+name is retained for installer and maintenance compatibility.
+
+Use [configs/photo-kiosk.conf](configs/photo-kiosk.conf) as an optional starting
+point for AstraFoto, and [docs/configuration.md](docs/configuration.md) for units,
+defaults and local-versus-remote settings. Timers and SSH are disabled in the
+factory configuration. Configuration changes take effect after rebooting an
+image that contains this implementation.

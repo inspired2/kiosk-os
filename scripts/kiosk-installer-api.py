@@ -5,12 +5,17 @@ import json
 import os
 import subprocess
 import threading
+from pathlib import Path
 from http.server import HTTPServer, BaseHTTPRequestHandler
 
 CONFIG_FILE = "/etc/kiosk/config"
+INSTALL_CONFIG_FILE = "/run/kiosk/install.conf"
 DISK_SYSTEM_FILE = "/etc/kiosk/disk-system"
 STATE_FILE = "/tmp/kiosk-install-state.json"
 TARGET = "/mnt"
+INSTALLING = Path("/run/kiosk/installing")
+INSTALLER_OVERRIDE = Path("/tmp/kiosk-homepage-override")
+EFFECTIVE_CONFIG_FILE = Path("/run/kiosk/effective.json")
 
 # NixOS stores binaries in /run/current-system/sw/bin
 os.environ["PATH"] = "/run/current-system/sw/bin:" + os.environ.get("PATH", "")
@@ -137,7 +142,9 @@ def install(disk):
 
     run(f"mkdir -p /mnt/kiosk-cfg-target")
     run(f"mount {part_cfg} /mnt/kiosk-cfg-target")
-    if os.path.exists(CONFIG_FILE):
+    if os.path.exists(INSTALL_CONFIG_FILE):
+        run(f"cp {INSTALL_CONFIG_FILE} /mnt/kiosk-cfg-target/kiosk.conf")
+    elif os.path.exists(CONFIG_FILE):
         run(f"cp {CONFIG_FILE} /mnt/kiosk-cfg-target/kiosk.conf")
     elif os.path.exists("/etc/kiosk/default.conf"):
         run(f"cp /etc/kiosk/default.conf /mnt/kiosk-cfg-target/kiosk.conf")
@@ -161,6 +168,21 @@ def run_install_thread(disk):
         install(disk)
     except Exception as e:
         write_state("error", 0, f"Installation failed: {e}", "", [])
+    finally:
+        INSTALLING.unlink(missing_ok=True)
+
+
+def leave_installer():
+    """Restore normal browsing only after its policy has been restored."""
+    if INSTALLING.exists():
+        raise RuntimeError("Installation is still running")
+    subprocess.run(["kiosk-browser-policy"], check=True, timeout=30)
+    INSTALLER_OVERRIDE.unlink(missing_ok=True)
+    try:
+        values = json.loads(EFFECTIVE_CONFIG_FILE.read_text())
+        return values["homepage"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return "https://example.com"
 
 
 # --- HTTP API ---
@@ -205,21 +227,38 @@ class Handler(BaseHTTPRequestHandler):
                 if not disk or not os.path.exists(disk):
                     self.send_json({"error": "Invalid disk"}, 400)
                     return
+                try:
+                    marker = os.open(INSTALLING, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+                    os.close(marker)
+                except FileExistsError:
+                    self.send_json({"error": "Installation is already running"}, 409)
+                    return
                 threading.Thread(target=run_install_thread, args=(disk,), daemon=True).start()
                 self.send_json({"status": "started"})
             except (json.JSONDecodeError, KeyError):
                 self.send_json({"error": "Invalid request"}, 400)
 
         elif self.path == "/skip":
-            homepage = "https://example.com"
-            if os.path.exists(CONFIG_FILE):
-                for line in open(CONFIG_FILE):
-                    if line.strip().startswith("homepage="):
-                        homepage = line.strip().split("=", 1)[1]
-                        break
+            try:
+                homepage = leave_installer()
+            except (RuntimeError, OSError, subprocess.SubprocessError):
+                self.send_json({"error": "Cannot leave the installer yet"}, 409)
+                return
             self.send_json({"status": "skipped", "homepage": homepage})
 
+            def finish_skip():
+                try:
+                    subprocess.run(["systemctl", "restart", "cage-tty1.service"], timeout=30, check=False)
+                finally:
+                    # The normal customer session must not retain an installer API.
+                    self.server.shutdown()
+
+            threading.Timer(0.5, finish_skip).start()
+
         elif self.path == "/reboot":
+            if INSTALLING.exists():
+                self.send_json({"error": "Installation is still running"}, 409)
+                return
             self.send_json({"status": "rebooting"})
             threading.Timer(2.0, lambda: os.system("reboot")).start()
 

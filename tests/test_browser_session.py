@@ -124,7 +124,9 @@ Path(sys.argv[sys.argv.index("-o") + 1]).write_bytes(b"test wallpaper")
         body = source.split(start, 1)[1].split("\n  '';", 1)[0]
         body = textwrap.dedent(body).replace("''${", "${")
         replacements = {
-            'CONFIG_FILE="/etc/kiosk/config"': f'CONFIG_FILE="{self.config}"',
+            'CONFIG_FILE="/run/kiosk/effective.json"': f'CONFIG_FILE="{self.config}"',
+            "${pkgs.python3}/bin/python3": sys.executable,
+            "${sessionRuntime}": str(ROOT / "scripts/kiosk_session.py"),
             "/tmp/kiosk-homepage-override": str(self.homepage_override),
             "/etc/kiosk/wallpaper-default.jpg": str(self.default_wallpaper),
             "/tmp/wallpaper.jpg": str(self.base / "remote-wallpaper.jpg"),
@@ -150,17 +152,26 @@ Path(sys.argv[sys.argv.index("-o") + 1]).write_bytes(b"test wallpaper")
 
     def run_launcher(self, wallpaper="none", exit_code=0, crash=False,
                      runtime=True, config_text=DEFAULT_CONFIG_TEXT,
-                     homepage_override=None, inherited_env=None):
+                     homepage_override=None, inherited_env=None,
+                     missing_effective=False):
         self.run_number += 1
         report_path = self.base / f"report-{self.run_number}.json"
-        if config_text is None:
+        if missing_effective:
             self.config.unlink(missing_ok=True)
         else:
-            self.config.write_text(
-                config_text
-                + ("wallpaper=https://image.example/wallpaper.jpg\n"
-                   if wallpaper == "remote" else "")
-            )
+            # The root loader now supplies typed JSON; this fixture constructs
+            # only the settings used by the browser. Parser validation has its
+            # own tests, while these tests exercise the real launcher.
+            values = {}
+            for line in (config_text or "").splitlines():
+                key, sep, value = line.partition("=")
+                if sep and key.strip() in ("homepage", "browser_mode", "locale", "wallpaper"):
+                    values[key.strip()] = value.strip()
+                elif sep and key.strip() == "sound":
+                    values["sound"] = value.strip() == "yes"
+            if wallpaper == "remote":
+                values["wallpaper"] = "https://image.example/wallpaper.jpg"
+            self.config.write_text(json.dumps(values))
         if homepage_override is None:
             self.homepage_override.unlink(missing_ok=True)
         else:
@@ -364,6 +375,29 @@ Path(sys.argv[sys.argv.index("-o") + 1]).write_bytes(b"test wallpaper")
                 self.assertIsNone(report, "browser must not start without its private runtime")
                 self.assertEqual((self.old_profile / "selected-photos").read_text(),
                                  "old selection")
+
+    def test_missing_effective_config_never_starts_browser(self):
+        completed, report, _ = self.run_launcher(missing_effective=True)
+        self.assertNotEqual(completed.returncode, 0)
+        self.assertIsNone(report)
+        self.assertEqual(list(self.runtime.iterdir()), [])
+
+    def test_sound_setting_uses_supported_chromium_mute_switch(self):
+        for value in ("yes", "no"):
+            with self.subTest(sound=value):
+                completed, report, _ = self.run_launcher(
+                    config_text=DEFAULT_CONFIG_TEXT + f"sound={value}\n")
+                self.assertEqual(completed.returncode, 0, completed.stderr)
+                self.assert_private_fresh_session(report)
+                self.assertEqual("--mute-audio" in report["arguments"], value == "no")
+
+    def test_json_preserves_url_quotes_without_evaluating_shell_text(self):
+        marker = self.base / "homepage-was-executed"
+        url = f"https://astrafoto.ru/?title=customer's&literal=$(touch%20{marker})"
+        completed, report, _ = self.run_launcher(config_text=f"homepage={url}\n")
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assert_private_fresh_session(report, homepage=url, browser_mode="kiosk")
+        self.assertFalse(marker.exists())
 
 
 if __name__ == "__main__":

@@ -27,6 +27,7 @@ let
 
     if [ "$IS_LIVE" = "yes" ] && [ "$AUTO_INSTALL" = "yes" ]; then
       echo "[kiosk-installer] Live system + auto_install=yes -> starting installer"
+      /run/current-system/sw/bin/kiosk-browser-policy --installer
       ${pkgs.python3}/bin/python3 ${installerApi} &
       echo "file:///etc/kiosk/installer.html" > /tmp/kiosk-homepage-override
     else
@@ -38,6 +39,7 @@ in
   systemd.services.kiosk-installer-gate = {
     description = "Decide whether to show installer or homepage";
     wantedBy = [ "multi-user.target" ];
+    requires = [ "kiosk-config-fetcher.service" ];
     before = [ "cage-tty1.service" ];
     after = [ "kiosk-config-fetcher.service" ];
     serviceConfig = {

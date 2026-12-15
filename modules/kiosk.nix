@@ -1,10 +1,11 @@
 { config, lib, pkgs, ... }:
 
 let
+  sessionRuntime = ../scripts/kiosk_session.py;
   kioskStartScript = pkgs.writeShellScript "kiosk-start" ''
     set -euo pipefail
 
-    CONFIG_FILE="/etc/kiosk/config"
+    CONFIG_FILE="/run/kiosk/effective.json"
     HOMEPAGE="https://example.com"
     WALLPAPER=""
     WALLPAPER_PID=""
@@ -35,7 +36,7 @@ let
     }
     trap cleanup_session EXIT
 
-    # systemd creates this private directory under /run for each Cage session.
+    # The supervisor allocates a private /run directory for each browser launch.
     # Never fall back to Chromium's persistent profile in /home/kiosk.
     if [ -z "''${RUNTIME_DIRECTORY:-}" ]; then
       echo "[kiosk] Session runtime directory is unavailable" >&2
@@ -50,23 +51,21 @@ let
       "$SESSION_DIR/profile" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$XDG_DATA_HOME"
     # Keep HOME and XDG_RUNTIME_DIR unchanged: USB links and Wayland use them.
 
-    # Parse config
-    if [ -f "$CONFIG_FILE" ]; then
-      while IFS='=' read -r key value; do
-        [[ "$key" =~ ^#.*$ || -z "$key" ]] && continue
-        key=$(echo "$key" | xargs)
-        if [ "$key" = "locale" ]; then
-          # A malformed locale must not prevent the browser from starting.
-          KIOSK_LOCALE=$(printf '%s\n' "''${value%$'\r'}" | xargs 2>/dev/null) || KIOSK_LOCALE=""
-          continue
-        fi
-        value=$(echo "$value" | xargs)
-        case "$key" in
-          homepage) HOMEPAGE="$value" ;;
-          wallpaper) WALLPAPER="$value" ;;
-          browser_mode) BROWSER_MODE="$value" ;;
-        esac
-      done < "$CONFIG_FILE"
+    # Read typed, validated data without shell evaluation or xargs quoting.
+    mapfile -d "" -t KIOSK_VALUES < <(
+      ${pkgs.python3}/bin/python3 ${sessionRuntime} browser-values "$CONFIG_FILE"
+    )
+    if [ "''${#KIOSK_VALUES[@]}" -ne 5 ]; then
+      echo "[kiosk] Validated browser configuration is unavailable" >&2
+      exit 1
+    fi
+    HOMEPAGE="''${KIOSK_VALUES[0]}"
+    BROWSER_MODE="''${KIOSK_VALUES[1]}"
+    KIOSK_LOCALE="''${KIOSK_VALUES[2]}"
+    WALLPAPER="''${KIOSK_VALUES[3]}"
+    MUTE_FLAGS=()
+    if [ "''${KIOSK_VALUES[4]}" = "no" ]; then
+      MUTE_FLAGS+=(--mute-audio)
     fi
 
     # Chromium on Linux and the native file chooser use the process locale.
@@ -109,6 +108,7 @@ let
     # Keep the shell so the EXIT trap removes the profile and reaps wallpaper.
     ${pkgs.chromium}/bin/chromium \
       $MODE_FLAGS \
+      "''${MUTE_FLAGS[@]}" \
       --user-data-dir="$SESSION_DIR/profile" \
       --disk-cache-dir="$XDG_CACHE_HOME/chromium" \
       --homepage="$HOMEPAGE" \
@@ -128,6 +128,51 @@ let
       --ozone-platform=wayland \
       "$HOMEPAGE"
   '';
+
+  sessionPython = pkgs.python3.withPackages (ps: [ ps.pygobject3 ]);
+  sessionTools = pkgs.stdenvNoCC.mkDerivation {
+    pname = "kiosk-session-controls";
+    version = "1";
+    dontUnpack = true;
+    nativeBuildInputs = [ pkgs.wrapGAppsHook3 pkgs.gobject-introspection ];
+    buildInputs = [ pkgs.gtk3 pkgs.gtk-layer-shell sessionPython ];
+    installPhase = ''
+      mkdir -p $out/bin $out/libexec
+      cp ${sessionRuntime} $out/libexec/kiosk_session.py
+      cp ${../scripts/kiosk-session-ui.py} $out/libexec/kiosk-session-ui.py
+      cat > $out/bin/kiosk-session-ui <<EOF
+      #!${pkgs.runtimeShell}
+      export PYTHONTZPATH=${pkgs.tzdata}/share/zoneinfo
+      export PYTHONDONTWRITEBYTECODE=1
+      ${sessionPython}/bin/python3 $out/libexec/kiosk-session-ui.py \\
+        --browser ${kioskStartScript} \\
+        --swaymsg ${pkgs.sway-unwrapped}/bin/swaymsg \\
+        --swayidle ${pkgs.swayidle}/bin/swayidle \\
+        --kill ${pkgs.coreutils}/bin/kill "\$@"
+      status=\$?
+      ${pkgs.sway-unwrapped}/bin/swaymsg exit >/dev/null 2>&1 || true
+      exit "\$status"
+      EOF
+      chmod +x $out/bin/kiosk-session-ui
+    '';
+  };
+
+  compositorStart = pkgs.writeShellScript "kiosk-compositor-start" ''
+    set -euo pipefail
+    : "''${RUNTIME_DIRECTORY:?Private kiosk runtime is required}"
+    umask 077
+    # Keep the Wayland runtime and HOME intact. GTK/Sway state is private too.
+    export XDG_CONFIG_HOME="$RUNTIME_DIRECTORY/controls/config"
+    export XDG_CACHE_HOME="$RUNTIME_DIRECTORY/controls/cache"
+    export XDG_DATA_HOME="$RUNTIME_DIRECTORY/controls/data"
+    ${pkgs.coreutils}/bin/mkdir -p "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$XDG_DATA_HOME"
+    export PYTHONTZPATH=${pkgs.tzdata}/share/zoneinfo
+    export PYTHONDONTWRITEBYTECODE=1
+    ${pkgs.python3}/bin/python3 ${sessionRuntime} sway-config \
+      --config /run/kiosk/effective.json --output "$RUNTIME_DIRECTORY/sway.conf" \
+      --supervisor ${sessionTools}/bin/kiosk-session-ui --runtime "$RUNTIME_DIRECTORY"
+    exec ${pkgs.sway-unwrapped}/bin/sway --config "$RUNTIME_DIRECTORY/sway.conf"
+  '';
 in
 {
   users.users.kiosk = {
@@ -137,26 +182,43 @@ in
   };
   users.groups.kiosk = {};
 
-  services.cage = {
-    enable = true;
-    user = "kiosk";
-    program = "${kioskStartScript}";
-    extraArguments = [ "-d" ];
-  };
-
-  # Closing the last browser window normally ends Chromium and Cage cleanly.
-  # Restart on successful exits too, so the kiosk returns to its homepage.
+  # Retain this service name for existing installer and maintenance commands.
+  # Only the compositor changes: a generated Sway config provides native kiosk
+  # controls, idle handling and cursor/power commands, with no desktop bindings.
   systemd.services.cage-tty1 = {
+    description = "Browser kiosk with native session controls";
+    enable = true;
+    after = [
+      "systemd-user-sessions.service" "systemd-logind.service" "getty@tty1.service"
+      "plymouth-start.service" "plymouth-quit.service" "kiosk-config-fetcher.service"
+      "kiosk-installer-gate.service" "kiosk-power-schedule.service"
+    ];
+    requires = [ "kiosk-config-fetcher.service" ];
+    wants = [ "dbus.socket" "systemd-logind.service" "plymouth-quit.service" ];
+    before = [ "graphical.target" ];
+    wantedBy = [ "graphical.target" ];
+    conflicts = [ "getty@tty1.service" ];
+    restartIfChanged = false;
     unitConfig.StartLimitIntervalSec = 0;
-    # Cage initializes the keyboard before it starts the browser launcher.
-    environment = {
-      XKB_DEFAULT_LAYOUT = "ru,us";
-      XKB_DEFAULT_OPTIONS = "grp:win_space_toggle";
-    };
+    unitConfig.ConditionPathExists = "/dev/tty1";
     serviceConfig = {
+      ExecStart = "${compositorStart}";
+      User = "kiosk";
+      PAMName = "cage";
+      StandardInput = "tty-fail";
+      StandardOutput = "journal";
+      StandardError = "journal";
+      TTYPath = "/dev/tty1";
+      TTYReset = true;
+      TTYVHangup = true;
+      TTYVTDisallocate = true;
+      UtmpIdentifier = "%n";
+      UtmpMode = "user";
+      IgnoreSIGPIPE = false;
       Restart = "always";
       RestartSec = 2;
       KillMode = "control-group";
+      TimeoutStopSec = 15;
       RuntimeDirectory = "kiosk-session";
       RuntimeDirectoryMode = "0700";
       RuntimeDirectoryPreserve = "no";
@@ -164,15 +226,25 @@ in
     };
   };
 
+  security.polkit.enable = true;
+  security.pam.services.cage.text = ''
+    auth    required pam_unix.so nullok
+    account required pam_unix.so
+    session required pam_unix.so
+    session required pam_env.so conffile=/etc/pam/environment readenv=0
+    session required ${config.systemd.package}/lib/security/pam_systemd.so
+  '';
+  systemd.defaultUnit = "graphical.target";
+
   systemd.tmpfiles.rules = [
     "d /etc/kiosk 0755 root root -"
   ];
 
   environment.systemPackages = with pkgs; [
     chromium
-    cage
     swaybg
     curl
+    sessionTools
   ];
 
   environment.sessionVariables = {

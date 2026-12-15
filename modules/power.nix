@@ -1,64 +1,43 @@
 { config, lib, pkgs, ... }:
 
 let
-  idleWatcherScript = pkgs.writeShellScript "kiosk-idle-watcher" ''
-    set -euo pipefail
-
-    CONFIG_FILE="/etc/kiosk/config"
-    DPMS_IDLE=0
-    SESSION_IDLE=0
-
-    # Load config
-    if [ -f "$CONFIG_FILE" ]; then
-      while IFS='=' read -r key value; do
-        [[ "$key" =~ ^#.*$ || -z "$key" ]] && continue
-        key=$(echo "$key" | xargs)
-        value=$(echo "$value" | xargs)
-        case "$key" in
-          dpms_idle) DPMS_IDLE="$value" ;;
-          session_idle) SESSION_IDLE="$value" ;;
-        esac
-      done < "$CONFIG_FILE"
-    fi
-
-    # Build swayidle arguments
-    ARGS=""
-
-    if [ "$DPMS_IDLE" -gt 0 ] 2>/dev/null; then
-      DPMS_SECS=$((DPMS_IDLE * 60))
-      ARGS="$ARGS timeout $DPMS_SECS '${pkgs.sway}/bin/swaymsg \"output * dpms off\"' resume '${pkgs.sway}/bin/swaymsg \"output * dpms on\"'"
-    fi
-
-    if [ "$SESSION_IDLE" -gt 0 ] 2>/dev/null; then
-      SESSION_SECS=$((SESSION_IDLE * 60))
-      ARGS="$ARGS timeout $SESSION_SECS 'systemctl restart cage-tty1.service'"
-    fi
-
-    if [ -n "$ARGS" ]; then
-      exec ${pkgs.swayidle}/bin/swayidle -w $ARGS
-    else
-      # No idle config — just sleep forever
-      exec sleep infinity
-    fi
+  runtimeModule = pkgs.writeTextDir "kiosk_session.py"
+    (builtins.readFile ../scripts/kiosk_session.py);
+  powerHelper = pkgs.writeShellScript "kiosk-power-schedule" ''
+    export PYTHONPATH=${runtimeModule}
+    export PYTHONTZPATH=${pkgs.tzdata}/share/zoneinfo
+    export PYTHONDONTWRITEBYTECODE=1
+    export PYTHONNOUSERSITE=1
+    exec ${pkgs.python3}/bin/python3 ${../scripts/kiosk-reboot-schedule.py} \
+      "$@" --systemctl ${config.systemd.package}/bin/systemctl
   '';
 in
 {
-  # Idle watcher service
-  systemd.services.kiosk-idle-watcher = {
-    description = "Kiosk idle watcher for DPMS and session reset";
-    wantedBy = [ "graphical-session.target" ];
-    after = [ "cage-tty1.service" ];
+  # Idle/DPMS watchers now start inside the real compositor environment through
+  # the trusted native session supervisor, not a guessed WAYLAND_DISPLAY.
+  systemd.services.kiosk-power-schedule = {
+    description = "Apply validated kiosk maintenance schedule";
+    wantedBy = [ "multi-user.target" ];
+    requires = [ "kiosk-config-fetcher.service" ];
+    after = [ "kiosk-config-fetcher.service" "kiosk-installer-gate.service" ];
+    before = [ "cage-tty1.service" ];
     serviceConfig = {
-      ExecStart = "${idleWatcherScript}";
-      Restart = "always";
-      RestartSec = 5;
-      User = "kiosk";
-      Environment = "WAYLAND_DISPLAY=wayland-1";
+      Type = "oneshot";
+      RemainAfterExit = true;
+      ExecStart = "${powerHelper} apply";
+      UMask = "0077";
     };
   };
 
-  # Ensure swayidle is available
-  environment.systemPackages = with pkgs; [
-    swayidle
-  ];
+  # The root helper creates a runtime timer only when reboot_at is configured.
+  # Persistent=false means an old missed time is not replayed after boot.
+  systemd.services.kiosk-scheduled-reboot = {
+    description = "Scheduled kiosk maintenance reboot";
+    after = [ "kiosk-installer-gate.service" ];
+    unitConfig.ConditionPathExists = "!/tmp/kiosk-homepage-override";
+    serviceConfig = {
+      Type = "oneshot";
+      ExecStart = "${powerHelper} reboot";
+    };
+  };
 }
