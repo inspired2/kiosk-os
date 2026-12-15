@@ -26,6 +26,7 @@ kiosk-os uses a simple `key=value` configuration format. Lines starting with `#`
 |---|---|---|---|
 | `homepage` | URL | `https://example.com` | **Required.** Startup URL and the browser Home button's destination |
 | `browser_mode` | `kiosk`, `fullscreen` | `kiosk` | Browser UI mode (see below) |
+| `locale` | `ru_RU.UTF-8`, `en_US.UTF-8` | `en_US.UTF-8` | Chromium interface and native file chooser language |
 | `whitelist` | domains (pipe-separated) | — | Only allow these domains. All others are blocked |
 | `right_mouse_click` | `yes`, `no` | `yes` | *Planned.* Allow right-click context menu |
 
@@ -42,6 +43,31 @@ browser window starts the separate fresh session described in
 Chromium's built-in translation is disabled by the managed policy
 `TranslateEnabled=false`. This suppresses the automatic translation proposal and
 the browser's manual translate controls. No extra `kiosk.conf` setting is needed.
+
+### Interface language
+
+Set the language in the effective `kiosk.conf`:
+
+```ini
+# Russian browser prompts, menus and native file chooser
+locale=ru_RU.UTF-8
+```
+
+Use `locale=en_US.UTF-8` for English. These are the two supported values; a
+missing setting uses English, and an empty, unsupported or malformed value
+logs a warning and falls back to English without stopping the browser.
+
+Both locales are included in the image. One updated build is required to add
+this setting; after that, changing between Russian and English only requires
+editing the configuration and rebooting the kiosk. If `kiosk_config` fetches a
+remote configuration successfully, that file replaces the local configuration:
+put `locale` in the remote file in that case.
+
+The launcher sets the language before each new Chromium session. The setting
+does not translate website content or change the page layout. Win + Space
+continues to switch between the fixed Russian and English keyboard layouts
+regardless of the interface language. Session data is still cleared when the
+last browser window closes.
 
 ### Browser Modes
 

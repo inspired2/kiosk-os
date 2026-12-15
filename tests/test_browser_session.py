@@ -87,6 +87,10 @@ report = {
                     == b"customer's original file",
     "arguments": sys.argv[1:],
     "xdg": {key: str(path) for key, path in xdg.items()},
+    "locale": {key: os.environ.get(key) for key in
+               ("LANG", "LC_ALL", "LC_MESSAGES", "LANGUAGE")},
+    "keyboard": {key: os.environ.get(key) for key in
+                 ("XKB_DEFAULT_LAYOUT", "XKB_DEFAULT_OPTIONS")},
 }
 profile.mkdir(parents=True, exist_ok=True)
 cache.mkdir(parents=True, exist_ok=True)
@@ -146,7 +150,7 @@ Path(sys.argv[sys.argv.index("-o") + 1]).write_bytes(b"test wallpaper")
 
     def run_launcher(self, wallpaper="none", exit_code=0, crash=False,
                      runtime=True, config_text=DEFAULT_CONFIG_TEXT,
-                     homepage_override=None):
+                     homepage_override=None, inherited_env=None):
         self.run_number += 1
         report_path = self.base / f"report-{self.run_number}.json"
         if config_text is None:
@@ -178,6 +182,8 @@ Path(sys.argv[sys.argv.index("-o") + 1]).write_bytes(b"test wallpaper")
             "TEST_BROWSER_EXIT": str(exit_code),
             "TEST_BROWSER_SIGNAL": "9" if crash else "",
         }
+        if inherited_env is not None:
+            env.update(inherited_env)
         if runtime is True:
             env["RUNTIME_DIRECTORY"] = str(self.runtime)
         elif runtime is False:
@@ -204,7 +210,8 @@ Path(sys.argv[sys.argv.index("-o") + 1]).write_bytes(b"test wallpaper")
 
     def assert_private_fresh_session(self, report,
                                      homepage="https://astrafoto.ru",
-                                     browser_mode="fullscreen"):
+                                     browser_mode="fullscreen",
+                                     locale="en_US.UTF-8"):
         self.assertFalse(report["previous_selection"])
         self.assertFalse(report["previous_xdg_state"])
         self.assertEqual(report["session_mode"], 0o700)
@@ -229,6 +236,53 @@ Path(sys.argv[sys.argv.index("-o") + 1]).write_bytes(b"test wallpaper")
             [arg for arg in report["arguments"] if not arg.startswith("--")],
             [homepage],
         )
+        self.assertEqual(report["locale"], {
+            "LANG": locale,
+            "LC_ALL": locale,
+            "LC_MESSAGES": locale,
+            "LANGUAGE": locale.split("_", 1)[0],
+        })
+
+    def test_locale_from_effective_config_overrides_inherited_language(self):
+        inherited_env = {
+            "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8",
+            "LC_MESSAGES": "de_DE.UTF-8", "LANGUAGE": "de:fr",
+            "XKB_DEFAULT_LAYOUT": "ru,us",
+            "XKB_DEFAULT_OPTIONS": "grp:win_space_toggle",
+        }
+        # The launcher consumes the same file after local or remote config loading.
+        for value, locale in (("ru_RU.UTF-8", "ru_RU.UTF-8"),
+                              ("en_US.UTF-8", "en_US.UTF-8"),
+                              (" ru_RU.UTF-8 \r", "ru_RU.UTF-8")):
+            with self.subTest(locale=value):
+                completed, report, _ = self.run_launcher(
+                    config_text=DEFAULT_CONFIG_TEXT + f"locale={value}\n",
+                    inherited_env=inherited_env)
+                self.assertEqual(completed.returncode, 0, completed.stderr)
+                self.assert_private_fresh_session(report, locale=locale)
+                self.assertFalse(Path(report["session"]).exists())
+                self.assertEqual(report["keyboard"], {
+                    "XKB_DEFAULT_LAYOUT": "ru,us",
+                    "XKB_DEFAULT_OPTIONS": "grp:win_space_toggle",
+                })
+
+    def test_missing_and_invalid_locale_keep_browser_available_in_english(self):
+        marker = self.base / "locale-was-executed"
+        values = (None, "", "fr_FR.UTF-8", "ru_RU.UTF-8'", f"$(touch {marker})")
+        for value in values:
+            with self.subTest(locale=value):
+                setting = "" if value is None else f"locale={value}\n"
+                completed, report, _ = self.run_launcher(
+                    config_text=DEFAULT_CONFIG_TEXT + setting,
+                    inherited_env={"LANGUAGE": "ru", "LC_MESSAGES": "ru_RU.UTF-8"})
+                self.assertEqual(completed.returncode, 0, completed.stderr)
+                self.assert_private_fresh_session(report)
+                self.assertFalse(Path(report["session"]).exists())
+                if value is None:
+                    self.assertNotIn("Unsupported locale", completed.stderr)
+                else:
+                    self.assertIn("Unsupported locale; using en_US.UTF-8", completed.stderr)
+                self.assertFalse(marker.exists())
 
     def test_home_and_startup_share_local_and_remote_config_url(self):
         # Both local and successfully fetched remote settings reach the launcher

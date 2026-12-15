@@ -9,6 +9,7 @@ on:
       - fix/usb-browser-restart-config
       - fix/stateless-browser-session
       - fix/browser-home-translation
+      - feat/configurable-locale
     tags: [ 'v*' ]
   pull_request:
     branches: [ master ]

@@ -10,6 +10,7 @@ let
     WALLPAPER_PID=""
     SESSION_DIR=""
     BROWSER_MODE="kiosk"
+    KIOSK_LOCALE="en_US.UTF-8"
 
     cleanup_session() {
       local kiosk_exit_status=$?
@@ -54,6 +55,11 @@ let
       while IFS='=' read -r key value; do
         [[ "$key" =~ ^#.*$ || -z "$key" ]] && continue
         key=$(echo "$key" | xargs)
+        if [ "$key" = "locale" ]; then
+          # A malformed locale must not prevent the browser from starting.
+          KIOSK_LOCALE=$(printf '%s\n' "''${value%$'\r'}" | xargs 2>/dev/null) || KIOSK_LOCALE=""
+          continue
+        fi
         value=$(echo "$value" | xargs)
         case "$key" in
           homepage) HOMEPAGE="$value" ;;
@@ -62,6 +68,19 @@ let
         esac
       done < "$CONFIG_FILE"
     fi
+
+    # Chromium on Linux and the native file chooser use the process locale.
+    case "$KIOSK_LOCALE" in
+      en_US.UTF-8|ru_RU.UTF-8) ;;
+      *)
+        echo "[kiosk] Unsupported locale; using en_US.UTF-8" >&2
+        KIOSK_LOCALE="en_US.UTF-8"
+        ;;
+    esac
+    export LANG="$KIOSK_LOCALE"
+    export LC_ALL="$KIOSK_LOCALE"
+    export LC_MESSAGES="$KIOSK_LOCALE"
+    export LANGUAGE="''${KIOSK_LOCALE%%_*}"
 
     # Installer override
     if [ -f /tmp/kiosk-homepage-override ]; then
@@ -159,6 +178,12 @@ in
   environment.sessionVariables = {
     NIXOS_OZONE_WL = "1";
   };
+
+  i18n.supportedLocales = [
+    "C.UTF-8/UTF-8"
+    "en_US.UTF-8/UTF-8"
+    "ru_RU.UTF-8/UTF-8"
+  ];
 
   hardware.graphics.enable = true;
 }
