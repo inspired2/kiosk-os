@@ -143,5 +143,7 @@ Contributions are welcome! Please read [CONTRIBUTING.md](CONTRIBUTING.md) for co
 Enable `removable_devices=yes` for read-only customer USB mounts. See [USB testing](docs/usb-testing.md) for build, configuration and limitations.
 
 Closing the last browser window restarts the homepage with a fresh temporary
-browser profile. See [Browser session reset](docs/browser-session-reset.md) for
-the reset boundary, deployment and photo-selection acceptance checks.
+browser profile. Russian and English keyboard layouts are available with
+**Win + Space** switching; each new Cage session starts in Russian. See
+[Browser session reset](docs/browser-session-reset.md) for deployment and
+photo-selection and keyboard acceptance checks.

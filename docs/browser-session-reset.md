@@ -43,6 +43,26 @@ The reset applies when the browser session ends. Closing one of several tabs or
 windows while another remains open does not end that session. The separate idle
 watcher is outside this change.
 
+## Russian and English keyboard layouts
+
+The same build enables two layouts at the Cage service level:
+
+```ini
+XKB_DEFAULT_LAYOUT=ru,us
+XKB_DEFAULT_OPTIONS=grp:win_space_toggle
+```
+
+The XKB name `us` supplies the English layout. Russian is first/default, and
+**Win + Space** switches between the layouts. Setting these variables on the
+service makes them available before Cage initializes its keyboard, including
+input sent to Chromium and its file picker. Setting them only in the browser
+launcher would be too late for Cage.
+
+No additional `kiosk.conf` setting is required. The existing
+`primary_keyboard_layout` and `secondary_keyboard_layout` config keys remain
+unimplemented; this build selects `ru,us` directly. Each new Cage session starts
+in Russian.
+
 ## Build and deployment
 
 Push `fix/stateless-browser-session` to the fork to run the Build ISO workflow.
@@ -76,6 +96,11 @@ using that installation route. This patch does not add an in-place updater.
    selection, thumbnails and anonymous draft/cart are absent.
 4. Select another test photo through the USB picker and confirm selection and
    upload still work. Repeat the close-and-reopen check.
+5. In a text field, press the physical Q key: it should produce `й` initially.
+   Press Win + Space and press Q again: it should produce `q`. Switch back and
+   verify `й`. Check the shortcut in the USB file picker's text/search field too.
+6. Leave English selected, close the final browser window and wait for the fresh
+   homepage. Verify the new session starts in Russian again.
 
 If the previous photos still appear, record whether they return before any
 login, only after logging into an account, or only when opening a saved project
@@ -101,3 +126,4 @@ necessary before treating the website symptom as resolved.
 - [Chromium Incognito policy values](https://chromium.googlesource.com/chromium/src/+/main/components/policy/resources/templates/policy_definitions/Miscellaneous/IncognitoModeAvailability.yaml)
 - [Chromium user data directory](https://chromium.googlesource.com/chromium/src/+/main/docs/user_data_dir.md)
 - [systemd runtime directory lifecycle](https://www.freedesktop.org/software/systemd/man/256/systemd.exec.html)
+- [Cage keyboard environment variables](https://github.com/cage-kiosk/cage/wiki/Configuration)

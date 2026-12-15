@@ -47,7 +47,14 @@ kiosk-os uses a simple `key=value` configuration format. Lines starting with `#`
 | `wallpaper` | URL | — | Wallpaper image URL, downloaded at boot |
 | `hide_mouse` | seconds (integer) | `0` | *Planned.* Hide cursor after N seconds of inactivity |
 | `timezone` | tz string | `Europe/Berlin` | System timezone |
-| `primary_keyboard_layout` | layout code | `us` | *Planned.* Keyboard layout (e.g., `de`, `fr`, `es`) |
+| `primary_keyboard_layout` | layout code | — | *Planned config key.* This USB build uses the fixed layouts described below. |
+
+This USB build enables **Russian and English (US)** in Cage, with Russian as
+the initial layout. Press **Win + Space** to switch in the browser or file
+picker. The setting is applied before the compositor initializes its keyboard,
+and each new Cage session starts in Russian. No `kiosk.conf` change is needed;
+`primary_keyboard_layout` and `secondary_keyboard_layout` are not currently
+used to select the layouts.
 
 ## Power Management
 

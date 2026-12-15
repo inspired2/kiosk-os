@@ -128,6 +128,11 @@ in
   # Restart on successful exits too, so the kiosk returns to its homepage.
   systemd.services.cage-tty1 = {
     unitConfig.StartLimitIntervalSec = 0;
+    # Cage initializes the keyboard before it starts the browser launcher.
+    environment = {
+      XKB_DEFAULT_LAYOUT = "ru,us";
+      XKB_DEFAULT_OPTIONS = "grp:win_space_toggle";
+    };
     serviceConfig = {
       Restart = "always";
       RestartSec = 2;
