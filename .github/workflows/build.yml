@@ -3,7 +3,7 @@ name: Build ISO
 on:
   workflow_dispatch:
   push:
-    branches: [ master, feature/usb-automount, fix/usb-browser-restart-config ]
+    branches: [ master, feature/usb-automount, fix/usb-browser-restart-config, fix/stateless-browser-session ]
     tags: [ 'v*' ]
   pull_request:
     branches: [ master ]
@@ -22,7 +22,7 @@ jobs:
           extra_nix_config: |
             experimental-features = nix-command flakes
 
-      - name: Test USB automount logic
+      - name: Test USB automount and browser sessions
         run: python3 -m unittest discover -s tests -v
 
       - name: Build ISO

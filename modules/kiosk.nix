@@ -8,9 +8,10 @@ let
     HOMEPAGE="https://example.com"
     WALLPAPER=""
     WALLPAPER_PID=""
+    SESSION_DIR=""
     BROWSER_MODE="kiosk"
 
-    cleanup_wallpaper() {
+    cleanup_session() {
       local kiosk_exit_status=$?
       local kiosk_child_pid
       trap - EXIT
@@ -24,9 +25,29 @@ let
         done
         wait "$WALLPAPER_PID" 2>/dev/null || true
       fi
+      if [ -n "$SESSION_DIR" ]; then
+        if ! ${pkgs.coreutils}/bin/rm -rf -- "$SESSION_DIR"; then
+          echo "[kiosk] Session cleanup deferred to systemd" >&2
+        fi
+      fi
       exit "$kiosk_exit_status"
     }
-    trap cleanup_wallpaper EXIT
+    trap cleanup_session EXIT
+
+    # systemd creates this private directory under /run for each Cage session.
+    # Never fall back to Chromium's persistent profile in /home/kiosk.
+    if [ -z "''${RUNTIME_DIRECTORY:-}" ]; then
+      echo "[kiosk] Session runtime directory is unavailable" >&2
+      exit 1
+    fi
+    umask 077
+    SESSION_DIR=$(${pkgs.coreutils}/bin/mktemp -d -- "$RUNTIME_DIRECTORY/session.XXXXXXXX")
+    export XDG_CONFIG_HOME="$SESSION_DIR/config"
+    export XDG_CACHE_HOME="$SESSION_DIR/cache"
+    export XDG_DATA_HOME="$SESSION_DIR/data"
+    ${pkgs.coreutils}/bin/mkdir -m 0700 -- \
+      "$SESSION_DIR/profile" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$XDG_DATA_HOME"
+    # Keep HOME and XDG_RUNTIME_DIR unchanged: USB links and Wayland use them.
 
     # Parse config
     if [ -f "$CONFIG_FILE" ]; then
@@ -66,9 +87,11 @@ let
       *)          MODE_FLAGS="--kiosk" ;;
     esac
 
-    # Keep the shell until Chromium exits so the EXIT trap reaps wallpaper.
+    # Keep the shell so the EXIT trap removes the profile and reaps wallpaper.
     ${pkgs.chromium}/bin/chromium \
       $MODE_FLAGS \
+      --user-data-dir="$SESSION_DIR/profile" \
+      --disk-cache-dir="$XDG_CACHE_HOME/chromium" \
       --no-first-run \
       --noerrdialogs \
       --disable-infobars \
@@ -109,6 +132,10 @@ in
       Restart = "always";
       RestartSec = 2;
       KillMode = "control-group";
+      RuntimeDirectory = "kiosk-session";
+      RuntimeDirectoryMode = "0700";
+      RuntimeDirectoryPreserve = "no";
+      UMask = "0077";
     };
   };
 

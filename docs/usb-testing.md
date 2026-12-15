@@ -7,7 +7,8 @@ version at commit `52e83d73ae835c7ea04c086c02c514613237d623`. The USB automount
 daemon and the NixOS 24.11 dependency pin are unchanged.
 
 Build using `nix build .#iso` (Linux x86_64 with Nix and flakes) or push to the
-`feature/usb-automount` or `fix/usb-browser-restart-config` branch of the fork.
+`feature/usb-automount`, `fix/usb-browser-restart-config` or
+`fix/stateless-browser-session` branch of the fork.
 The Build ISO workflow runs the
 Python tests, builds the ISO and uploads `kiosk-os-iso` as a workflow artifact.
 Download the artifact from the Actions run, unpack it and flash the ISO to a
@@ -56,8 +57,9 @@ For an administrator with shell access, inspect
 `systemctl status cage-tty1` and
 `journalctl -b -u cage-tty1 --no-pager` if a black screen persists. A blank
 screen caused by the separate display-idle setting should be checked apart
-from an exited browser. Restarting the process is not a new guarantee of
-complete browser-profile erasure.
+from an exited browser. Each browser launch now gets its own temporary profile;
+see [Browser session reset](browser-session-reset.md) for cleanup behavior and
+the website acceptance check.
 
 ## Acceptance checks (not executed on physical hardware)
 
@@ -112,5 +114,6 @@ Also, the existing configuration loader looks for a partition labeled KIOSK_CFG
 without proving it is on the trusted boot disk; protect the boot/config media
 and harden that loader before exposing uncontrolled boot-time USB insertion.
 A USB drive left physically connected stays accessible to subsequent users.
-The idle-session and browser profile implementations are unchanged and have not
-been validated for complete statelessness.
+The separate idle-session implementation is unchanged. Browser profile isolation
+and cleanup have subprocess regression tests; an actual graphical browser and
+website session still require the checks in the browser-session guide.

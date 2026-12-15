@@ -141,3 +141,7 @@ Contributions are welcome! Please read [CONTRIBUTING.md](CONTRIBUTING.md) for co
 ### USB automount (feature branch)
 
 Enable `removable_devices=yes` for read-only customer USB mounts. See [USB testing](docs/usb-testing.md) for build, configuration and limitations.
+
+Closing the last browser window restarts the homepage with a fresh temporary
+browser profile. See [Browser session reset](docs/browser-session-reset.md) for
+the reset boundary, deployment and photo-selection acceptance checks.
