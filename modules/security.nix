@@ -26,8 +26,9 @@
     BrowserSignin = 0;
     SyncDisabled = true;
     BackgroundModeEnabled = false;
+    TranslateEnabled = false;
     ShowHomeButton = true;
-    HomepageIsNewTabPage = true;
+    HomepageIsNewTabPage = false;
     MaximumTabsPerBrowser = 1;
   };
 

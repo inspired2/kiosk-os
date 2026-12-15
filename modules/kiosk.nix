@@ -92,6 +92,7 @@ let
       $MODE_FLAGS \
       --user-data-dir="$SESSION_DIR/profile" \
       --disk-cache-dir="$XDG_CACHE_HOME/chromium" \
+      --homepage="$HOMEPAGE" \
       --no-first-run \
       --noerrdialogs \
       --disable-infobars \

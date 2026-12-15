@@ -17,6 +17,7 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_CONFIG_TEXT = "homepage=https://astrafoto.ru\nbrowser_mode=fullscreen\n"
 
 
 class BrowserSession(unittest.TestCase):
@@ -42,6 +43,7 @@ class BrowserSession(unittest.TestCase):
         self.wayland_runtime = self.base / "wayland-runtime"
         self.wayland_runtime.mkdir()
         self.config = self.base / "kiosk.conf"
+        self.homepage_override = self.base / "kiosk-homepage-override"
         self.wallpaper_pid = self.base / "wallpaper.pid"
         self.default_wallpaper = self.base / "default.jpg"
         self.run_number = 0
@@ -119,7 +121,7 @@ Path(sys.argv[sys.argv.index("-o") + 1]).write_bytes(b"test wallpaper")
         body = textwrap.dedent(body).replace("''${", "${")
         replacements = {
             'CONFIG_FILE="/etc/kiosk/config"': f'CONFIG_FILE="{self.config}"',
-            "/tmp/kiosk-homepage-override": str(self.base / "no-installer-override"),
+            "/tmp/kiosk-homepage-override": str(self.homepage_override),
             "/etc/kiosk/wallpaper-default.jpg": str(self.default_wallpaper),
             "/tmp/wallpaper.jpg": str(self.base / "remote-wallpaper.jpg"),
             "${pkgs.chromium}/bin/chromium": str(self.browser),
@@ -143,14 +145,22 @@ Path(sys.argv[sys.argv.index("-o") + 1]).write_bytes(b"test wallpaper")
         return path
 
     def run_launcher(self, wallpaper="none", exit_code=0, crash=False,
-                     runtime=True):
+                     runtime=True, config_text=DEFAULT_CONFIG_TEXT,
+                     homepage_override=None):
         self.run_number += 1
         report_path = self.base / f"report-{self.run_number}.json"
-        self.config.write_text(
-            "homepage=https://astrafoto.ru\nbrowser_mode=fullscreen\n"
-            + ("wallpaper=https://image.example/wallpaper.jpg\n"
-               if wallpaper == "remote" else "")
-        )
+        if config_text is None:
+            self.config.unlink(missing_ok=True)
+        else:
+            self.config.write_text(
+                config_text
+                + ("wallpaper=https://image.example/wallpaper.jpg\n"
+                   if wallpaper == "remote" else "")
+            )
+        if homepage_override is None:
+            self.homepage_override.unlink(missing_ok=True)
+        else:
+            self.homepage_override.write_text(homepage_override + "\n")
         if wallpaper == "local":
             self.default_wallpaper.write_bytes(b"test wallpaper")
         else:
@@ -192,7 +202,9 @@ Path(sys.argv[sys.argv.index("-o") + 1]).write_bytes(b"test wallpaper")
                 except ProcessLookupError:
                     pass
 
-    def assert_private_fresh_session(self, report):
+    def assert_private_fresh_session(self, report,
+                                     homepage="https://astrafoto.ru",
+                                     browser_mode="fullscreen"):
         self.assertFalse(report["previous_selection"])
         self.assertFalse(report["previous_xdg_state"])
         self.assertEqual(report["session_mode"], 0o700)
@@ -206,8 +218,52 @@ Path(sys.argv[sys.argv.index("-o") + 1]).write_bytes(b"test wallpaper")
         self.assertEqual(report["wayland_runtime"], str(self.wayland_runtime))
         self.assertTrue(report["usb_readable"])
         self.assertIn("--incognito", report["arguments"])
-        self.assertIn("--start-fullscreen", report["arguments"])
-        self.assertEqual(report["arguments"][-1], "https://astrafoto.ru")
+        mode_flag = "--start-fullscreen" if browser_mode == "fullscreen" else "--kiosk"
+        self.assertIn(mode_flag, report["arguments"])
+        self.assertEqual(report["arguments"][-1], homepage)
+        self.assertEqual(
+            [arg for arg in report["arguments"] if arg.startswith("--homepage=")],
+            [f"--homepage={homepage}"],
+        )
+        self.assertEqual(
+            [arg for arg in report["arguments"] if not arg.startswith("--")],
+            [homepage],
+        )
+
+    def test_home_and_startup_share_local_and_remote_config_url(self):
+        # Both local and successfully fetched remote settings reach the launcher
+        # through the same effective config file. No network request is mocked here.
+        urls = (
+            "https://astrafoto.ru/?mode=print&next=order%3Fa%3Db#photos",
+            "https://remote.example/photo?album=summer&size=10x15",
+        )
+        sessions = []
+        for source, url in zip(("local", "remote"), urls):
+            with self.subTest(source=source):
+                completed, report, _ = self.run_launcher(
+                    config_text=f"homepage={url}\nbrowser_mode=fullscreen\n")
+                self.assertEqual(completed.returncode, 0, completed.stderr)
+                self.assert_private_fresh_session(report, homepage=url)
+                self.assertFalse(Path(report["session"]).exists())
+                sessions.append(report["session"])
+        self.assertNotEqual(*sessions)
+
+    def test_home_and_startup_share_defaults_and_installer_override(self):
+        scenarios = (
+            (None, None, "https://example.com"),
+            ((ROOT / "configs/default.conf").read_text(), None,
+             "https://github.com/LennartKleymann/kiosk-os"),
+            ("homepage=https://astrafoto.ru\n", "http://127.0.0.1:8000/?step=1&mode=install",
+             "http://127.0.0.1:8000/?step=1&mode=install"),
+        )
+        for config_text, override, expected_url in scenarios:
+            with self.subTest(homepage=expected_url):
+                completed, report, _ = self.run_launcher(
+                    config_text=config_text, homepage_override=override)
+                self.assertEqual(completed.returncode, 0, completed.stderr)
+                self.assert_private_fresh_session(
+                    report, homepage=expected_url, browser_mode="kiosk")
+                self.assertFalse(Path(report["session"]).exists())
 
     def test_two_launches_use_distinct_clean_profiles(self):
         stale = self.runtime / "unrelated-old-session"

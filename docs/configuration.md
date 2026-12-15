@@ -24,10 +24,24 @@ kiosk-os uses a simple `key=value` configuration format. Lines starting with `#`
 
 | Parameter | Values | Default | Description |
 |---|---|---|---|
-| `homepage` | URL | `https://example.com` | **Required.** The URL shown in the kiosk browser |
+| `homepage` | URL | `https://example.com` | **Required.** Startup URL and the browser Home button's destination |
 | `browser_mode` | `kiosk`, `fullscreen` | `kiosk` | Browser UI mode (see below) |
 | `whitelist` | domains (pipe-separated) | — | Only allow these domains. All others are blocked |
 | `right_mouse_click` | `yes`, `no` | `yes` | *Planned.* Allow right-click context menu |
+
+The Home button uses the same resolved `homepage` as the startup tab. A
+successfully fetched remote configuration supplies that URL; otherwise the
+existing local/default configuration is used. The destination must be permitted
+by your whitelist. The installer temporarily uses its own start/Home URL while
+its override is active.
+
+Home performs normal navigation within the current session. Closing the final
+browser window starts the separate fresh session described in
+[Browser session reset](browser-session-reset.md).
+
+Chromium's built-in translation is disabled by the managed policy
+`TranslateEnabled=false`. This suppresses the automatic translation proposal and
+the browser's manual translate controls. No extra `kiosk.conf` setting is needed.
 
 ### Browser Modes
 

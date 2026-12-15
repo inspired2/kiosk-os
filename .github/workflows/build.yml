@@ -3,7 +3,12 @@ name: Build ISO
 on:
   workflow_dispatch:
   push:
-    branches: [ master, feature/usb-automount, fix/usb-browser-restart-config, fix/stateless-browser-session ]
+    branches:
+      - master
+      - feature/usb-automount
+      - fix/usb-browser-restart-config
+      - fix/stateless-browser-session
+      - fix/browser-home-translation
     tags: [ 'v*' ]
   pull_request:
     branches: [ master ]

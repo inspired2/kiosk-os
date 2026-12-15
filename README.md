@@ -147,3 +147,7 @@ browser profile. Russian and English keyboard layouts are available with
 **Win + Space** switching; each new Cage session starts in Russian. See
 [Browser session reset](docs/browser-session-reset.md) for deployment and
 photo-selection and keyboard acceptance checks.
+
+The browser Home button returns to the effective configured `homepage`.
+Chromium's built-in translation prompts are disabled. See
+[Browser configuration](docs/configuration.md#browser) for the navigation behavior.
