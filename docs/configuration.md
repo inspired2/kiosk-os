@@ -171,6 +171,13 @@ directly to `/run/media/kiosk`. No external file manager or desktop is needed.
 Mounts are read-only (`ro,nodev,nosuid,noexec`) and accessible to the kiosk
 user. Multiple drives and partitions are supported. The service detaches its
 mounts after media removal, when `removable_devices=no`, or when it stops.
+Filenames are exposed as UTF-8 independently of the browser UI `locale`:
+FAT16/FAT32 uses `utf8=1`, while exFAT and NTFS3 use `iocharset=utf8`. This
+prevents Cyrillic Unicode filenames on FAT media from becoming literal `?`
+characters under the kernel's legacy default encoding. A new image containing
+this fix is required; changing `locale` alone does not change mount encoding.
+See [USB filename encoding](usb-filename-encoding.md) for validation and checks.
+
 It skips disks with KIOSK_OS, KIOSK_CFG, KIOSK_ROOT or KIOSK_EFI labels,
 ISO9660 filesystems, EFI partitions, non-data device mappings, or existing
 mounts outside the USB directory. The live disk installer takes precedence.

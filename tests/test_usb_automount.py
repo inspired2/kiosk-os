@@ -1,4 +1,5 @@
 import importlib.util
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -81,21 +82,35 @@ class Settings(unittest.TestCase):
 
 class Mount(unittest.TestCase):
     def test_mount_options_and_driver(self):
-        p = partition(fstype='ntfs'); d = disk(p)
-        with tempfile.TemporaryDirectory() as tmp, patch.object(usb, 'ROOT', Path(tmp)), \
-             patch.object(usb, 'identity', return_value='token'), patch.object(usb, 'enabled', return_value=True), \
-             patch.object(usb, 'mounted_paths', return_value=set()), patch.object(usb, 'command') as cmd, \
-             patch.object(Path, 'stat', wraps=None) as st:
-            # The mount directory ownership guard expects root; mock stat only here.
-            st.return_value.st_uid = 0
-            # mkdir(exist_ok=True) creates the new directory, is_symlink uses lstat.
-            st.return_value.st_mode = 0o40755
-            result = usb.attach(d, p, 'token', 1000, 100)
-            self.assertEqual(result, Path(tmp) / 'USB-8-17')
-            args = cmd.call_args.args
-            self.assertEqual(args[:4], ('mount', '--internal-only', '-t', 'ntfs3'))
-            self.assertEqual(args[5], 'ro,nodev,nosuid,noexec,uid=1000,gid=100,fmask=0137,dmask=0027')
-            self.assertEqual(args[-2], '/dev/sdb1')
+        # Exercise the actual attach path: all supported media must expose
+        # Unicode names in UTF-8 while retaining the read-only permission policy.
+        for fstype, driver, encoding in (
+                ('vfat', 'vfat', 'utf8=1'),
+                ('exfat', 'exfat', 'iocharset=utf8'),
+                ('ntfs', 'ntfs3', 'iocharset=utf8'),
+                ('ntfs3', 'ntfs3', 'iocharset=utf8')):
+            for locale in ('C', 'en_US.UTF-8', 'ru_RU.UTF-8'):
+                with self.subTest(fstype=fstype, locale=locale), \
+                     patch.dict(os.environ, {'LANG': locale, 'LC_ALL': locale}), \
+                     tempfile.TemporaryDirectory() as tmp, patch.object(usb, 'ROOT', Path(tmp)), \
+                     patch.object(usb, 'identity', return_value='token'), patch.object(usb, 'enabled', return_value=True), \
+                     patch.object(usb, 'mounted_paths', return_value=set()), patch.object(usb, 'command') as cmd, \
+                     patch.object(Path, 'stat', wraps=None) as st:
+                    # The mount directory ownership guard expects root; mock stat only here.
+                    st.return_value.st_uid = 0
+                    st.return_value.st_mode = 0o40755
+                    p = partition(fstype=fstype)
+                    result = usb.attach(disk(p), p, 'token', 1000, 100)
+                    self.assertEqual(result, Path(tmp) / 'USB-8-17')
+                    cmd.assert_called_once()
+                    args = cmd.call_args.args
+                    self.assertEqual(args[:5], ('mount', '--internal-only', '-t', driver, '-o'))
+                    options = set(args[5].split(','))
+                    self.assertEqual(options, {
+                        'ro', 'nodev', 'nosuid', 'noexec', 'uid=1000', 'gid=100',
+                        'fmask=0137', 'dmask=0027', encoding,
+                    })
+                    self.assertEqual(args[-3:], ('--', '/dev/sdb1', str(result)))
 
     def test_device_changed_before_mount(self):
         p = partition(); d = disk(p)

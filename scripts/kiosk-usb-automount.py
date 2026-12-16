@@ -16,6 +16,10 @@ ROOT = Path('/run/media/kiosk')
 CONFIG = Path('/etc/kiosk/config')
 INSTALLER = Path('/tmp/kiosk-homepage-override')
 FILESYSTEMS = {'vfat': 'vfat', 'exfat': 'exfat', 'ntfs': 'ntfs3', 'ntfs3': 'ntfs3'}
+# Filename encoding is a mount property, independent of the browser UI locale.
+# VFAT's legacy default can turn Cyrillic long names into literal '?'. Its
+# dedicated utf8 switch is required; iocharset=utf8 is not recommended for VFAT.
+FILENAME_OPTIONS = {'vfat': 'utf8=1', 'exfat': 'iocharset=utf8', 'ntfs3': 'iocharset=utf8'}
 RESERVED = {'KIOSK_OS', 'KIOSK_CFG', 'KIOSK_ROOT', 'KIOSK_EFI'}
 EFI_GUID = 'c12a7328-f81f-11d2-ba4b-00a0c93ec93b'
 INTERVAL = 2
@@ -135,9 +139,11 @@ def attach(disk, node, token, uid, gid):
     path.mkdir(mode=0o755, exist_ok=True)
     if path.is_symlink() or path.stat().st_uid != 0:
         raise OSError('Unsafe mount directory')
-    options = f'ro,nodev,nosuid,noexec,uid={uid},gid={gid},fmask=0137,dmask=0027'
+    driver = FILESYSTEMS[node['fstype']]
+    options = (f'ro,nodev,nosuid,noexec,uid={uid},gid={gid},fmask=0137,dmask=0027,'
+               f'{FILENAME_OPTIONS[driver]}')
     try:
-        command('mount', '--internal-only', '-t', FILESYSTEMS[node['fstype']], '-o',
+        command('mount', '--internal-only', '-t', driver, '-o',
                 options, '--', node['name'], str(path))
         if identity(disk, node) != token or not enabled():
             detach(path)
