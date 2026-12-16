@@ -4,12 +4,16 @@ Temporary directories supply actual fd-relative file operations. Only kernel
 mount metadata and USB identities are synthetic; no test needs root privileges.
 """
 
+from dataclasses import replace
+import fcntl
 import importlib.util
 import os
 from pathlib import Path
+import stat
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from urllib.parse import unquote, urlsplit
 
 
@@ -300,6 +304,243 @@ class FilesystemBoundary(unittest.TestCase):
         self.model.max_entries = 2
         with self.assertRaises(picker.DirectoryTooLarge):
             self.model.list_directory(self.device)
+
+    @staticmethod
+    def preview_entry(path):
+        info = path.stat(follow_symlinks=False)
+        return picker.Entry(path.name, stat.S_ISDIR(info.st_mode), info.st_size,
+                            info.st_mtime_ns, info.st_ino)
+
+    def test_preview_reads_unicode_file_through_readonly_descriptor(self):
+        folder = self.drive / 'Фотографии'
+        folder.mkdir()
+        photo = folder / 'Семья №1.jpg'
+        content = b'preview input bytes'
+        photo.write_bytes(content)
+        entry, = self.model.list_directory(self.device, ('Фотографии',))
+        with self.model.open_preview(self.device, ('Фотографии', photo.name), entry) as fd:
+            self.assertEqual(os.read(fd, len(content) + 1), content)
+            self.assertEqual(fcntl.fcntl(fd, fcntl.F_GETFL) & os.O_ACCMODE, os.O_RDONLY)
+            self.assertFalse(os.get_inheritable(fd))
+            with self.assertRaises(OSError):
+                os.write(fd, b'cannot modify customer media')
+        with self.assertRaises(OSError):
+            os.fstat(fd)
+        self.assertEqual(photo.read_bytes(), content)
+
+    def test_preview_requires_the_exact_listed_regular_file(self):
+        photo = self.drive / 'photo.jpg'
+        photo.write_bytes(b'photo')
+        entry = self.preview_entry(photo)
+        invalid = (None, 'photo.jpg', replace(entry, name='another.jpg'),
+                   replace(entry, is_directory=True), replace(entry, inode=entry.inode + 1),
+                   replace(entry, size=entry.size + 1), replace(entry, mtime_ns=entry.mtime_ns + 1))
+        for expected in invalid:
+            with self.subTest(expected=expected), self.assertRaises(picker.InvalidSelection):
+                with self.model.open_preview(self.device, (photo.name,), expected):
+                    self.fail('An unlisted or changed file was opened for preview')
+
+    def test_preview_rejects_empty_and_oversized_files_before_read_open(self):
+        photo = self.drive / 'photo.jpg'
+        real_open = os.open
+        for size in (0, picker.MAX_PREVIEW_BYTES + 1):
+            with self.subTest(size=size):
+                with photo.open('wb') as stream:
+                    stream.truncate(size)
+                entry = self.preview_entry(photo)
+                with mock.patch.object(picker.os, 'open', wraps=real_open) as calls:
+                    with self.assertRaises(picker.InvalidSelection):
+                        with self.model.open_preview(self.device, (photo.name,), entry):
+                            self.fail('Size-limited file reached a decoder')
+                    self.assertFalse(any(str(call.args[0]).startswith('/proc/self/fd/')
+                                         for call in calls.call_args_list))
+        photo.write_bytes(b'12345678')
+        entry = self.preview_entry(photo)
+        with self.model.open_preview(self.device, (photo.name,), entry, max_bytes=8) as fd:
+            self.assertEqual(os.read(fd, 9), b'12345678')
+        with self.assertRaises(picker.InvalidSelection):
+            with self.model.open_preview(self.device, (photo.name,), entry, max_bytes=7):
+                self.fail('Custom preview size limit was ignored')
+
+    def test_preview_does_not_follow_links_or_read_special_files(self):
+        outside = self.base / 'outside.jpg'
+        outside.write_bytes(b'outside the USB mount')
+        (self.drive / 'link.jpg').symlink_to(outside)
+        (self.drive / 'outside').symlink_to(self.base, target_is_directory=True)
+        (self.drive / 'folder').mkdir()
+        os.mkfifo(self.drive / 'pipe')
+        real_open = os.open
+
+        def guarded_open(path, flags, *args, **kwargs):
+            # A broken implementation must fail this test rather than block
+            # opening a FIFO or follow the outside target for an actual read.
+            self.assertFalse(str(path).startswith('/proc/self/fd/'))
+            if str(path) in ('pipe', 'link.jpg'):
+                self.assertTrue(flags & os.O_PATH)
+            return real_open(path, flags, *args, **kwargs)
+
+        for parts in (('link.jpg',), ('outside', 'outside.jpg'), ('folder',), ('pipe',)):
+            fake = picker.Entry(parts[-1], False, 1, 1, 1)
+            with self.subTest(parts=parts), mock.patch.object(picker.os, 'open', guarded_open):
+                with self.assertRaises(picker.InvalidSelection):
+                    with self.model.open_preview(self.device, parts, fake):
+                        self.fail('A link, directory or special file reached a decoder')
+
+    def test_preview_rejects_absolute_traversal_and_invalid_paths(self):
+        entry = picker.Entry('photo.jpg', False, 1, 1, 1)
+        for parts in ((), ('..', 'photo.jpg'), ('/photo.jpg',), ('.',), ('',),
+                      ('folder/photo.jpg',), ('x\0y',), ('\udcff',), (b'raw',), 'text', None):
+            with self.subTest(parts=parts), self.assertRaises(picker.InvalidSelection):
+                with self.model.open_preview(self.device, parts, entry):
+                    self.fail('Invalid path was opened for preview')
+
+    def test_preview_rejects_a_foreign_mount_with_the_same_device_number(self):
+        nested = self.drive / 'nested'
+        nested.mkdir()
+        photo = nested / 'photo.jpg'
+        photo.write_bytes(b'photo')
+        entry = self.preview_entry(photo)
+        self.foreign_paths.add(nested)
+        with self.assertRaises(picker.DeviceUnavailable):
+            with self.model.open_preview(self.device, ('nested', photo.name), entry):
+                self.fail('A foreign nested mount reached a decoder')
+
+    def test_preview_rechecks_mount_identity_of_the_readable_descriptor(self):
+        photo = self.drive / 'photo.jpg'
+        photo.write_bytes(b'photo')
+        entry = self.preview_entry(photo)
+        original_reader = self.model.fd_mount_id_reader
+
+        def different_read_mount(fd):
+            flags = fcntl.fcntl(fd, fcntl.F_GETFL)
+            if Path(os.readlink(f'/proc/self/fd/{fd}')) == photo and not flags & os.O_PATH:
+                return self.mount_id + 1
+            return original_reader(fd)
+
+        self.model.fd_mount_id_reader = different_read_mount
+        with self.assertRaises(picker.DeviceUnavailable):
+            with self.model.open_preview(self.device, (photo.name,), entry):
+                self.fail('A descriptor with a different mount ID was accepted')
+
+    def test_preview_rejects_drive_removal_or_replacement_during_decode(self):
+        photo = self.drive / 'photo.jpg'
+        photo.write_bytes(b'photo')
+        entry = self.preview_entry(photo)
+        for change in ('removed', 'mount-id', 'disk-sequence'):
+            with self.subTest(change=change):
+                self.mount_id = 100
+                self.sequence = '41'
+                self.table = self.record()
+                with self.assertRaises(picker.DeviceUnavailable):
+                    with self.model.open_preview(self.device, (photo.name,), entry) as fd:
+                        self.assertEqual(os.read(fd, 5), b'photo')
+                        if change == 'removed':
+                            self.table = ''
+                        elif change == 'mount-id':
+                            self.mount_id += 1
+                            self.table = self.record()
+                        else:
+                            self.sequence = '42'
+                with self.assertRaises(OSError):
+                    os.fstat(fd)
+
+    def test_preview_rejects_file_size_or_time_change_during_decode(self):
+        photo = self.drive / 'photo.jpg'
+        for change in ('size', 'mtime'):
+            with self.subTest(change=change):
+                photo.write_bytes(b'photo')
+                entry = self.preview_entry(photo)
+                with self.assertRaises(picker.InvalidSelection):
+                    with self.model.open_preview(self.device, (photo.name,), entry) as fd:
+                        self.assertEqual(os.read(fd, 5), b'photo')
+                        if change == 'size':
+                            photo.write_bytes(b'a larger replacement')
+                        else:
+                            os.utime(photo, ns=(entry.mtime_ns, entry.mtime_ns + 1000000))
+                with self.assertRaises(OSError):
+                    os.fstat(fd)
+
+    def test_preview_rejects_replaced_path_even_when_size_and_time_match(self):
+        photo = self.drive / 'photo.jpg'
+        photo.write_bytes(b'old image')
+        entry = self.preview_entry(photo)
+        replacement = self.drive / 'replacement.jpg'
+        replacement.write_bytes(b'new image')
+        os.utime(replacement, ns=(entry.mtime_ns, entry.mtime_ns))
+        with self.assertRaises(picker.InvalidSelection):
+            with self.model.open_preview(self.device, (photo.name,), entry) as fd:
+                os.replace(replacement, photo)
+                self.assertEqual(os.read(fd, entry.size), b'old image')
+        with self.assertRaises(OSError):
+            os.fstat(fd)
+
+    def test_preview_reopen_race_cannot_redirect_the_read_to_a_symlink(self):
+        photo = self.drive / 'photo.jpg'
+        photo.write_bytes(b'USB photo')
+        entry = self.preview_entry(photo)
+        outside = self.base / 'outside.jpg'
+        outside.write_bytes(b'outside content')
+        real_open = os.open
+        inspected = []
+
+        def replace_before_read_open(path, flags, *args, **kwargs):
+            if str(path).startswith('/proc/self/fd/'):
+                photo.unlink()
+                photo.symlink_to(outside)
+                descriptor = real_open(path, flags, *args, **kwargs)
+                inspected.append((descriptor, os.read(descriptor, 100)))
+                os.lseek(descriptor, 0, os.SEEK_SET)
+                return descriptor
+            return real_open(path, flags, *args, **kwargs)
+
+        with mock.patch.object(picker.os, 'open', replace_before_read_open):
+            with self.assertRaises(picker.InvalidSelection):
+                with self.model.open_preview(self.device, (photo.name,), entry):
+                    self.fail('A replaced pathname was accepted for preview')
+        self.assertEqual([content for _, content in inspected], [b'USB photo'])
+        for fd, _ in inspected:
+            with self.assertRaises(OSError):
+                os.fstat(fd)
+
+    def test_preview_closes_descriptors_after_decoder_or_read_open_failure(self):
+        photo = self.drive / 'photo.jpg'
+        photo.write_bytes(b'photo')
+        entry = self.preview_entry(photo)
+        real_open, real_dup = os.open, os.dup
+        for failure in ('decoder', 'open'):
+            opened = []
+
+            def tracked_open(path, flags, *args, **kwargs):
+                if failure == 'open' and str(path).startswith('/proc/self/fd/'):
+                    raise PermissionError('synthetic read denial')
+                fd = real_open(path, flags, *args, **kwargs)
+                opened.append(fd)
+                return fd
+
+            def tracked_dup(fd):
+                result = real_dup(fd)
+                opened.append(result)
+                return result
+
+            exception = RuntimeError if failure == 'decoder' else picker.InvalidSelection
+            with self.subTest(failure=failure), mock.patch.object(picker.os, 'open', tracked_open), \
+                    mock.patch.object(picker.os, 'dup', tracked_dup):
+                with self.assertRaises(exception):
+                    with self.model.open_preview(self.device, (photo.name,), entry):
+                        raise RuntimeError('synthetic decoder failure')
+            self.assertTrue(opened)
+            for fd in opened:
+                with self.assertRaises(OSError):
+                    os.fstat(fd)
+
+    def test_preview_size_limit_requires_a_positive_integer(self):
+        photo = self.drive / 'photo.jpg'
+        photo.write_bytes(b'photo')
+        entry = self.preview_entry(photo)
+        for limit in (0, -1, True, None, 1.5):
+            with self.subTest(limit=limit), self.assertRaises(ValueError):
+                with self.model.open_preview(self.device, (photo.name,), entry, max_bytes=limit):
+                    self.fail('Invalid preview limit was accepted')
 
 
 if __name__ == '__main__':

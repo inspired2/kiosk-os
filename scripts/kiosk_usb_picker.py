@@ -23,6 +23,7 @@ REQUIRED_OPTIONS = frozenset(("ro", "nodev", "nosuid", "noexec"))
 MAX_MOUNTINFO_BYTES = 4 * 1024 * 1024
 MAX_ENTRIES = 100000
 MAX_SELECTION = 10000
+MAX_PREVIEW_BYTES = 128 * 1024 * 1024
 _ESCAPES = {"040": " ", "011": "\t", "012": "\n", "134": "\\"}
 _DIRECTORY_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC | os.O_NOFOLLOW
 _PATH_FLAGS = os.O_PATH | os.O_CLOEXEC | os.O_NOFOLLOW
@@ -369,6 +370,64 @@ class USBMounts:
                 self._check_fd(directory_fd, device)
         return sorted(entries, key=lambda item: (not item.is_directory,
                                                  item.name.casefold(), item.name))
+
+    @contextmanager
+    def open_preview(self, device: Device, relative_parts: Sequence[str],
+                     expected_entry: Entry, *, max_bytes: int = MAX_PREVIEW_BYTES
+                     ) -> Iterator[int]:
+        """Lend a read-only descriptor for the listed file while decoding it.
+
+        The caller must not close this descriptor. It can explicitly pass it to
+        a child decoder, but must wait for that decoder before leaving the
+        context and accept its pixels only after context exit succeeds. The
+        decoder still needs its own byte, memory and time limits.
+
+        O_PATH inspection prevents an untrusted FIFO/device from being opened
+        for reading. Reopening the held regular-file descriptor through procfs
+        then pins that same inode even if its directory entry is replaced.
+        No customer-supplied path is ever reopened without the traversal checks.
+        """
+        parts = _components(relative_parts)
+        if (not parts or not isinstance(expected_entry, Entry)
+                or expected_entry.is_directory is not False
+                or expected_entry.name != parts[-1]):
+            raise InvalidSelection("Choose a listed regular file for preview")
+        if type(max_bytes) is not int or max_bytes < 1:
+            raise ValueError("Preview size limit must be a positive integer")
+
+        def verify_entry(fd: int) -> None:
+            info = self._check_fd(fd, device)
+            if (not stat.S_ISREG(info.st_mode)
+                    or (info.st_ino, info.st_size, info.st_mtime_ns) !=
+                    (expected_entry.inode, expected_entry.size, expected_entry.mtime_ns)):
+                raise InvalidSelection("The preview file changed")
+            if not 0 < info.st_size <= max_bytes:
+                raise InvalidSelection("The file size is outside the preview limit")
+
+        with self._open_mount(device) as mount_fd:
+            with self._walk(mount_fd, device, parts, directory=False) as path_fd:
+                verify_entry(path_fd)
+                # This is our held descriptor's kernel procfs link, not a
+                # symlink supplied on the drive. O_NOFOLLOW here would reject
+                # that link instead of reopening the already-verified inode.
+                read_fd = os.open(f"/proc/self/fd/{path_fd}", os.O_RDONLY | os.O_CLOEXEC)
+                try:
+                    verify_entry(read_fd)
+                    with self._walk(mount_fd, device, parts, directory=False) as current_fd:
+                        verify_entry(current_fd)
+                    self._require_current(device)
+                    yield read_fd
+                    # The drive or directory entry may have changed while a
+                    # slow decoder was running. Never return stale pixels as
+                    # a preview of the new file or a replacement drive.
+                    self._require_current(device)
+                    verify_entry(read_fd)
+                    with self._walk(mount_fd, device, parts, directory=False) as current_fd:
+                        verify_entry(current_fd)
+                    self._require_current(device)
+                    self._check_fd(mount_fd, device)
+                finally:
+                    os.close(read_fd)
 
     def select(self, device: Device, relative_paths: Sequence[Sequence[str]],
                *, directory: bool = False) -> list[str]:

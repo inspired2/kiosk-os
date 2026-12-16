@@ -99,6 +99,7 @@
 
     checks.x86_64-linux = {
       usb-picker-gtk-guard = usbPicker.guard.tests;
+      usb-picker-previews = usbPicker.imagePreview.tests;
       usb-picker-backend = kioskIso.pkgs.runCommand "kiosk-usb-picker-backend-check" {} ''
         export LOCALE_ARCHIVE=${kioskIso.pkgs.glibcLocales}/lib/locale/locale-archive
         for kiosk_test_locale in en_US.UTF-8 ru_RU.UTF-8; do

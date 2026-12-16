@@ -7,6 +7,7 @@ let
   guard = pkgs.callPackage ./kiosk-gtk-guard.nix {};
   browserPackage = chromium.override { gtk3 = guard.gtk; };
   python = python3.withPackages (packages: [ packages.pygobject3 ]);
+  imagePreview = pkgs.callPackage ./kiosk-image-preview.nix {};
 
   backend = stdenvNoCC.mkDerivation {
     pname = "kiosk-usb-picker-portal";
@@ -18,9 +19,10 @@ let
     installPhase = ''
       runHook preInstall
       mkdir -p "$out/bin" "$out/libexec" "$out/share/xdg-desktop-portal/portals"
-      cp kiosk-usb-picker-portal.py kiosk_usb_picker.py "$out/libexec/"
+      cp kiosk-usb-picker-portal.py kiosk_usb_picker.py kiosk_usb_previews.py "$out/libexec/"
       makeWrapper ${python}/bin/python3 "$out/bin/kiosk-usb-picker-portal" \
-        --add-flags "$out/libexec/kiosk-usb-picker-portal.py"
+        --add-flags "$out/libexec/kiosk-usb-picker-portal.py" \
+        --set KIOSK_IMAGE_PREVIEW ${imagePreview.package}/bin/kiosk-image-preview
       cat > "$out/share/xdg-desktop-portal/portals/kiosk.portal" <<'EOF'
       [portal]
       DBusName=org.freedesktop.impl.portal.desktop.kiosk
@@ -92,5 +94,5 @@ assert lib.assertMsg (chromium.version == "138.0.7204.49")
 assert lib.assertMsg (cage.version == "0.2.0")
   "Review native GTK chooser cancellation and transient-parent lifetime before changing Cage.";
 {
-  inherit backend browser browserPackage session guard busConfig portalConfig;
+  inherit backend browser browserPackage session guard busConfig portalConfig imagePreview;
 }

@@ -25,6 +25,7 @@ from kiosk_usb_picker import (
     Device, DeviceUnavailable, DirectoryTooLarge, Entry, InvalidSelection,
     USBMounts,
 )
+from kiosk_usb_previews import DecodedImage, PreviewRequest, PreviewService
 
 
 BUS_NAME = "org.freedesktop.impl.portal.desktop.kiosk"
@@ -35,6 +36,9 @@ MAX_FILTERS = 64
 MAX_TERMS = 256
 MAX_TEXT = 1024
 MAX_SELECTED = 10000
+THUMBNAIL_EDGE = 96
+PREVIEW_EDGE = 360
+MAX_VISIBLE_PREVIEWS = 48
 
 # The backend interface in xdg-desktop-portal 1.18.4 has no version property.
 # Its frontend exposes the version checked by Chromium.
@@ -287,6 +291,9 @@ TEXT = {
         "failed": "Unable to read this folder. Try refreshing or reconnecting the USB drive.",
         "too_large": "This folder contains too many files. Use a smaller folder.",
         "invalid": "The selected files are no longer available. Select them again.",
+        "preview": "Preview", "preview_choose": "Select a photo to preview it.",
+        "preview_loading": "Loading preview…",
+        "preview_unavailable": "Preview unavailable. You can still select this file.",
     },
     "ru": {
         "title": "Выберите файлы с USB-накопителя", "devices": "USB-накопители",
@@ -301,6 +308,9 @@ TEXT = {
         "failed": "Не удалось прочитать папку. Нажмите «Обновить» или подключите накопитель снова.",
         "too_large": "В папке слишком много файлов. Выберите папку меньшего размера.",
         "invalid": "Выбранные файлы больше недоступны. Выберите их снова.",
+        "preview": "Предпросмотр", "preview_choose": "Выберите фотографию для просмотра.",
+        "preview_loading": "Загрузка предпросмотра…",
+        "preview_unavailable": "Предпросмотр недоступен. Файл всё равно можно выбрать.",
     },
 }
 
@@ -318,6 +328,30 @@ def human_size(value: int) -> str:
             return f"{amount:.0f} {unit}" if unit == "B" else f"{amount:.1f} {unit}"
         amount /= 1024
     return ""
+
+
+def preview_selection(selected, cursor=None):
+    """Use the focused selected photo when selecting a range of files."""
+    if isinstance(cursor, Entry) and not cursor.is_directory and cursor in selected:
+        return cursor
+    return next((entry for entry in selected
+                 if isinstance(entry, Entry) and not entry.is_directory), None)
+
+
+def preview_pixbuf(image: DecodedImage):
+    """The GUI consumes bounded RGBA pixels, never the USB's image codec data."""
+    return GdkPixbuf.Pixbuf.new_from_bytes(
+        GLib.Bytes.new(image.rgba), GdkPixbuf.Colorspace.RGB, True, 8,
+        image.width, image.height, image.width * 4)
+
+
+def fit_preview(pixbuf, edge):
+    width, height = pixbuf.get_width(), pixbuf.get_height()
+    scale = min(1.0, edge / max(width, height))
+    if scale == 1:
+        return pixbuf
+    return pixbuf.scale_simple(max(1, round(width * scale)), max(1, round(height * scale)),
+                              GdkPixbuf.InterpType.BILINEAR)
 
 
 class Worker:
@@ -357,10 +391,17 @@ class Worker:
 
 class PickerWindow:
     def __init__(self, request: PendingRequest, options: Options, mounts: USBMounts,
-                 worker: Worker):
+                 worker: Worker, previews: PreviewService):
         self.request = request
         self.mounts = mounts
         self.worker = worker
+        self.previews = previews
+        self.preview_token = self.previews.begin()
+        self.preview_idle = 0
+        self.preview_selected_key = None
+        self.preview_signature = None
+        self.preview_rows = {}
+        self.thumbnail_rows = set()
         self.state = BrowserState(options)
         self.words = TEXT[language(dict(os.environ))]
         self.closed = False
@@ -392,17 +433,19 @@ class PickerWindow:
         self.location.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
         navigation.pack_start(self.location, True, True, 8)
 
-        self.rows = Gtk.ListStore(str, str, str, str, object)
+        self.rows = Gtk.ListStore(str, str, str, str, object, GdkPixbuf.Pixbuf)
         self.tree = Gtk.TreeView(model=self.rows)
         self.tree.set_headers_visible(True)
         self.tree.set_search_column(1)
         self.tree.set_enable_search(True)
         icon = Gtk.CellRendererPixbuf()
+        icon.set_fixed_size(THUMBNAIL_EDGE + 12, THUMBNAIL_EDGE + 12)
+        icon.set_property("stock-size", Gtk.IconSize.DIALOG)
         name = Gtk.CellRendererText()
         name.set_property("ellipsize", Pango.EllipsizeMode.END)
         column = Gtk.TreeViewColumn(self.words["name"])
         column.pack_start(icon, False)
-        column.add_attribute(icon, "icon-name", 0)
+        column.set_cell_data_func(icon, self._thumbnail_cell)
         column.pack_start(name, True)
         column.add_attribute(name, "text", 1)
         column.set_expand(True)
@@ -415,10 +458,34 @@ class PickerWindow:
         self.selection_changed_handler = selection.connect("changed", self._selection_changed)
         self.tree.connect("row-activated", self._activate)
         self.tree.connect("key-press-event", self._key)
+        self.tree.connect("cursor-changed", self._queue_previews)
+        self.tree.connect("size-allocate", self._queue_previews)
         scroll = Gtk.ScrolledWindow()
         scroll.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
         scroll.add(self.tree)
-        outer.pack_start(scroll, True, True, 0)
+        scroll.get_vadjustment().connect("value-changed", self._queue_previews)
+        content = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=18)
+        content.pack_start(scroll, True, True, 0)
+        preview_panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        preview_panel.set_size_request(PREVIEW_EDGE, -1)
+        preview_title = Gtk.Label(label=self.words["preview"], xalign=0)
+        preview_panel.pack_start(preview_title, False, False, 0)
+        preview_frame = Gtk.Frame()
+        preview_frame.set_size_request(PREVIEW_EDGE, PREVIEW_EDGE)
+        self.preview_image = Gtk.Image()
+        preview_frame.add(self.preview_image)
+        preview_panel.pack_start(preview_frame, False, False, 0)
+        self.preview_name = Gtk.Label(xalign=0)
+        self.preview_name.set_line_wrap(True)
+        self.preview_name.set_line_wrap_mode(Pango.WrapMode.CHAR)
+        self.preview_name.set_max_width_chars(36)
+        preview_panel.pack_start(self.preview_name, False, False, 0)
+        self.preview_status = Gtk.Label(label=self.words["preview_choose"], xalign=0)
+        self.preview_status.set_line_wrap(True)
+        self.preview_status.set_max_width_chars(36)
+        preview_panel.pack_start(self.preview_status, False, False, 0)
+        content.pack_start(preview_panel, False, False, 0)
+        outer.pack_start(content, True, True, 0)
 
         if options.filters:
             filter_row = Gtk.Box(spacing=10)
@@ -492,10 +559,112 @@ class PickerWindow:
             return
         self.closed = True
         self.generation += 1
+        self._reset_previews(restart=False)
         if self.timer:
             GLib.source_remove(self.timer)
             self.timer = 0
         self.window.destroy()
+
+    @staticmethod
+    def _thumbnail_cell(column, cell, model, iterator, unused=None):
+        pixbuf = model.get_value(iterator, 5)
+        cell.set_property("pixbuf", None)
+        cell.set_property("icon-name", model.get_value(iterator, 0) if pixbuf is None else None)
+        if pixbuf is not None:
+            cell.set_property("pixbuf", pixbuf)
+
+    def _reset_previews(self, *, restart=True):
+        if self.preview_idle:
+            GLib.source_remove(self.preview_idle)
+            self.preview_idle = 0
+        self.previews.invalidate(self.preview_token)
+        self.preview_token = self.previews.begin() if restart and not self.closed else None
+        self.preview_selected_key = None
+        self.preview_signature = None
+        self.preview_rows.clear()
+        for index in self.thumbnail_rows:
+            if index < len(self.rows):
+                self.rows[index][5] = None
+        self.thumbnail_rows.clear()
+        self.preview_image.clear()
+        self.preview_name.set_text("")
+        self.preview_status.set_text(self.words["preview_choose"])
+
+    def _queue_previews(self, *unused):
+        if not self.closed and not self.loading and not self.preview_idle:
+            # Coalesce selection, scrolling and size signals into one viewport
+            # update. Never decode every image in a large folder eagerly.
+            self.preview_idle = GLib.idle_add(self._update_previews)
+        return False
+
+    def _update_previews(self):
+        self.preview_idle = 0
+        if self.closed or self.loading or self.state.device is None:
+            return False
+        token = self.preview_token
+        selected = self._selected()
+        cursor_path, unused_column = self.tree.get_cursor()
+        cursor = self.rows[cursor_path][4] if cursor_path is not None else None
+        entry = preview_selection(selected, cursor)
+        selected_request = (PreviewRequest(self.state.device, self.state.parts + (entry.name,), entry)
+                            if entry is not None else None)
+        selected_key = selected_request.key if selected_request is not None else None
+        if selected_key != self.preview_selected_key:
+            self.preview_selected_key = selected_key
+            self.preview_image.clear()
+            self.preview_name.set_text(visible_text(entry.name) if entry is not None else "")
+            self.preview_status.set_text(self.words["preview_loading" if entry is not None
+                                                  else "preview_choose"])
+
+        requests = []
+        row_indexes = set()
+        visible = self.tree.get_visible_range()
+        if visible:
+            start, end = visible
+            first = max(0, start.get_indices()[0] - 2)
+            last = min(len(self.rows), end.get_indices()[0] + 3,
+                       first + MAX_VISIBLE_PREVIEWS)
+            for index in range(first, last):
+                item = self.rows[index][4]
+                if isinstance(item, Entry) and not item.is_directory:
+                    request = PreviewRequest(self.state.device, self.state.parts + (item.name,), item)
+                    requests.append(request)
+                    row_indexes.add(index)
+        # GTK model thumbnails are also bounded: evict off-screen pixbufs,
+        # rather than retaining one decoded thumbnail for every visited row.
+        for index in self.thumbnail_rows - row_indexes:
+            if index < len(self.rows):
+                self.rows[index][5] = None
+        self.thumbnail_rows.intersection_update(row_indexes)
+        self.preview_rows = {request.key: index for request, index in
+                             zip(requests, sorted(row_indexes))}
+        signature = (selected_key, tuple(self.preview_rows.items()))
+        if signature == self.preview_signature:
+            # Applying a pixbuf can trigger GTK size allocation even when the
+            # viewport is unchanged. Do not feed cached pixels back through an
+            # endless allocation -> update -> allocation cycle.
+            return False
+        self.preview_signature = signature
+        self.previews.update(token, selected_request, requests,
+                             lambda request, image: self._preview_ready(token, request, image))
+        return False
+
+    def _preview_ready(self, token, request, image):
+        if self.closed or token != self.preview_token:
+            return
+        index = self.preview_rows.get(request.key)
+        pixbuf = preview_pixbuf(image) if image is not None else None
+        if index is not None and index < len(self.rows) and self.rows[index][4] == request.entry:
+            self.rows[index][5] = fit_preview(pixbuf, THUMBNAIL_EDGE) if pixbuf is not None else None
+            if pixbuf is not None:
+                self.thumbnail_rows.add(index)
+        if request.key == self.preview_selected_key:
+            if pixbuf is None:
+                self.preview_image.clear()
+                self.preview_status.set_text(self.words["preview_unavailable"])
+            else:
+                self.preview_image.set_from_pixbuf(fit_preview(pixbuf, PREVIEW_EDGE))
+                self.preview_status.set_text("")
 
     def _key(self, unused, event):
         if event.keyval == Gdk.KEY_Escape:
@@ -542,6 +711,7 @@ class PickerWindow:
         if self.closed:
             return
         self.generation += 1
+        self._reset_previews()
         self.rows.clear()
         self._set_loading(True)
         self.pending_load = (device, parts, self.generation)
@@ -574,12 +744,13 @@ class PickerWindow:
             self.pending_load = None
 
     def _render(self):
+        self._reset_previews()
         self.rows.clear()
         if self.state.device is None:
             self.location.set_text(self.words["devices"])
             for device in self.state.devices:
                 self.rows.append(("drive-removable-media", device.display_name,
-                                  self.words["drive"], "", device))
+                                  self.words["drive"], "", device, None))
             status = "choose" if self.state.devices else "empty_devices"
         else:
             label = " / ".join((self.state.device.display_name,) + self.state.parts)
@@ -589,10 +760,11 @@ class PickerWindow:
                 self.rows.append(("folder" if entry.is_directory else "text-x-generic",
                                   visible_text(entry.display_name),
                                   self.words["folder" if entry.is_directory else "file"],
-                                  "" if entry.is_directory else human_size(entry.size), entry))
+                                  "" if entry.is_directory else human_size(entry.size), entry, None))
             status = "choose" if entries else "empty_folder"
         self._set_loading(False)
         self.status.set_text(self.words[status])
+        self._queue_previews()
 
     @staticmethod
     def _mime(name):
@@ -616,6 +788,7 @@ class PickerWindow:
             self.status.set_text(self.words["selected"].format(count=len(selected)))
         elif len(self.rows):
             self.status.set_text(self.words["choose"])
+        self._queue_previews()
 
     def _activate(self, tree, path, column):
         if self.loading:
@@ -725,6 +898,8 @@ class PortalBackend:
         self.gate = RequestGate()
         self.mounts = USBMounts()
         self.worker = Worker(GLib.idle_add)
+        self.previews = PreviewService(self.mounts, [os.environ["KIOSK_IMAGE_PREVIEW"]],
+                                       GLib.idle_add)
         self.window = None
         self.connection = None
         self.registration = 0
@@ -810,7 +985,7 @@ class PortalBackend:
                 "org.freedesktop.DBus", "org.freedesktop.DBus", "NameOwnerChanged",
                 "/org/freedesktop/DBus", sender, Gio.DBusSignalFlags.NONE,
                 caller_changed)
-            window = PickerWindow(request, options, self.mounts, self.worker)
+            window = PickerWindow(request, options, self.mounts, self.worker, self.previews)
             self.window = window
             window.show(parent_window)
         except Exception as error:
@@ -824,6 +999,7 @@ class PortalBackend:
         self.closed = True
         if self.gate.active is not None:
             self.gate.active.finish(1)
+        self.previews.close()
         if self.connection is not None and self.registration:
             self.connection.unregister_object(self.registration)
             self.registration = 0
@@ -836,7 +1012,7 @@ class PortalBackend:
 
 
 def main(argv: list[str] | None = None) -> int:
-    global Gtk, Gdk, Gio, GLib, Pango
+    global Gtk, Gdk, Gio, GLib, Pango, GdkPixbuf
     argv = sys.argv[1:] if argv is None else argv
     if argv not in ([], ["--check"]):
         print("Usage: kiosk-usb-picker-portal [--check]", file=sys.stderr)
@@ -846,7 +1022,10 @@ def main(argv: list[str] | None = None) -> int:
         import gi
         gi.require_version("Gtk", "3.0")
         gi.require_version("Gdk", "3.0")
-        from gi.repository import Gtk, Gdk, Gio, GLib, Pango
+        gi.require_version("GdkPixbuf", "2.0")
+        from gi.repository import Gtk, Gdk, Gio, GLib, Pango, GdkPixbuf
+        if not os.access(os.environ.get("KIOSK_IMAGE_PREVIEW", ""), os.X_OK):
+            raise ValueError("Packaged image preview decoder is unavailable")
         Gio.DBusNodeInfo.new_for_xml(INTROSPECTION_XML)
         Gio.DBusNodeInfo.new_for_xml(REQUEST_XML)
         if argv == ["--check"]:
@@ -861,11 +1040,27 @@ def main(argv: list[str] | None = None) -> int:
                        "writable": GLib.Variant("b", False),
                        "current_filter": GLib.Variant("(sa(us))", ("Фото", [(0, "*.jpg")]))}
             GLib.Variant("(ua{sv})", (0, results))
-            rows = Gtk.ListStore(str, str, str, str, object)
+            rows = Gtk.ListStore(str, str, str, str, object, GdkPixbuf.Pixbuf)
             entry = Entry("Фотография.jpg", False, 1, 0, 1)
-            rows.append(("text-x-generic", entry.name, "Файл", "1 B", entry))
+            pixbuf = preview_pixbuf(DecodedImage(2, 1, b"\xff\x00\x00\xff" * 2))
+            rows.append(("text-x-generic", entry.name, "Файл", "1 B", entry, pixbuf))
             if rows[Gtk.TreePath.new_from_string("0")][4] != entry:
                 raise ValueError("Invalid native file-list round-trip")
+            if rows[0][5].get_pixels() != b"\xff\x00\x00\xff" * 2:
+                raise ValueError("Invalid native RGBA preview round-trip")
+            small = fit_preview(pixbuf, 1)
+            if small.get_width() != 1 or small.get_height() != 1:
+                raise ValueError("Invalid native preview scaling")
+            cell = Gtk.CellRendererPixbuf()
+            cell.set_property("stock-size", Gtk.IconSize.DIALOG)
+            iterator = rows.get_iter_first()
+            PickerWindow._thumbnail_cell(None, cell, rows, iterator)
+            if cell.get_property("pixbuf") is None or cell.get_property("icon-name") is not None:
+                raise ValueError("Invalid native thumbnail cell")
+            rows[0][5] = None
+            PickerWindow._thumbnail_cell(None, cell, rows, iterator)
+            if cell.get_property("pixbuf") is not None or cell.get_property("icon-name") != "text-x-generic":
+                raise ValueError("Invalid native thumbnail placeholder")
             for owner, method in ((Gtk.TreeView, "has_focus"), (Gtk.Window, "fullscreen"),
                                   (Gio.DBusConnection, "register_object")):
                 if not callable(getattr(owner, method, None)):

@@ -37,6 +37,7 @@ jobs:
           nix build --no-link
           .#checks.x86_64-linux.usb-picker-backend
           .#checks.x86_64-linux.usb-picker-gtk-guard
+          .#checks.x86_64-linux.usb-picker-previews
 
       - name: Build ISO
         run: nix build .#iso
