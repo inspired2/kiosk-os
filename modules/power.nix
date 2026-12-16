@@ -13,6 +13,8 @@ let
       while IFS='=' read -r key value; do
         [[ "$key" =~ ^#.*$ || -z "$key" ]] && continue
         key=$(echo "$key" | xargs)
+        # SSH public-key comments are not shell-style values for this parser.
+        [ "$key" = "admin_ssh_key" ] && continue
         value=$(echo "$value" | xargs)
         case "$key" in
           dpms_idle) DPMS_IDLE="$value" ;;

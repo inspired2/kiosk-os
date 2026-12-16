@@ -1,17 +1,50 @@
 { config, lib, pkgs, ... }:
 
+let
+  prepareSSH = pkgs.writeShellScript "kiosk-admin-ssh-condition" ''
+    exec ${pkgs.python3}/bin/python3 ${../scripts/kiosk-admin-ssh.py} \
+      --config /etc/kiosk/config \
+      --state-dir /run/kiosk-admin-ssh \
+      --ssh-keygen ${config.services.openssh.package}/bin/ssh-keygen
+  '';
+in
 {
-  # SSH is disabled by default
-  # The config-fetcher enables it at runtime if admin_ssh=yes is set
+  # Include the daemon in both images. Runtime opt-in is evaluated after the
+  # effective local/remote kiosk.conf has been loaded, on every daemon start.
   services.openssh = {
-    enable = lib.mkDefault false;
+    enable = true;
+    startWhenNeeded = false;
+    ports = [ 22 ];
+    openFirewall = true;
+    authorizedKeysInHomedir = false;
+    authorizedKeysFiles = lib.mkForce [ "/run/kiosk-admin-ssh/authorized_keys" ];
     settings = {
+      AllowUsers = [ "admin" ];
+      AuthenticationMethods = "publickey";
+      PubkeyAuthentication = true;
       PasswordAuthentication = false;
+      KbdInteractiveAuthentication = false;
       PermitRootLogin = "no";
+      UsePAM = true;
     };
   };
 
-  # Admin user for SSH access (only active when SSH is enabled)
+  systemd.services.sshd = {
+    requires = [ "kiosk-config-fetcher.service" ];
+    after = [ "kiosk-config-fetcher.service" ];
+    serviceConfig = {
+      # Exit 1 skips sshd without its Restart=always policy starting a loop.
+      # This runs before NixOS generates host keys and starts the listener.
+      ExecCondition = "${prepareSSH}";
+      RuntimeDirectory = "kiosk-admin-ssh";
+      RuntimeDirectoryMode = "0755";
+      RuntimeDirectoryPreserve = "no";
+      UMask = "0077";
+    };
+  };
+
+  # Password login stays disabled. UsePAM retains the normal NixOS account and
+  # session checks while allowing a public-key login to a password-locked user.
   users.users.admin = {
     isNormalUser = true;
     extraGroups = [ "wheel" ];

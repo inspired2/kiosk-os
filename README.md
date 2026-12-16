@@ -24,6 +24,7 @@ Existing kiosk solutions like [Porteus Kiosk](https://porteus-kiosk.org/) have m
 - **USB upload control** — Enable or disable customer-drive automount while retaining keyboard and mouse support
 - **Custom wallpaper** — Boot splash and background from URL
 - **Silent boot** — No GRUB menu, no kernel messages, just your logo
+- **SSH admin access** — Opt-in public-key login; multiple administrator keys
 - **Pinned builds** — The Nix flake locks the build dependencies; updates require rebuilding the image
 
 ## Tech Stack
@@ -105,6 +106,11 @@ locale=ru_RU.UTF-8
 ```
 
 Full parameter reference: [docs/configuration.md](docs/configuration.md)
+
+For SSH, set `admin_ssh=yes` and add a complete `admin_ssh_key=` line for each
+administrator in the effective configuration, then reboot. Connect as `admin`
+on port 22 using the matching private key. See
+[SSH administration](docs/ssh-administration.md) for setup and troubleshooting.
 
 ## Building from Source
 

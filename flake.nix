@@ -94,5 +94,15 @@
       iso = kioskUsbIso;
       default = kioskUsbIso;
     });
+
+    checks.x86_64-linux = {
+      admin-ssh = import ./lib/kiosk-admin-ssh-check.nix {
+        pkgs = kioskIso.pkgs;
+        configurations = {
+          live = kioskIso.config;
+          disk = kioskDisk.config;
+        };
+      };
+    };
   };
 }
