@@ -1,7 +1,9 @@
 import importlib.util
+import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -78,6 +80,115 @@ class Settings(unittest.TestCase):
             self.assertTrue(usb.enabled())
         with patch.object(usb, 'settings', side_effect=FileNotFoundError):
             self.assertFalse(usb.enabled())
+
+
+class ScanEncoding(unittest.TestCase):
+    """Exercise real subprocess decoding before candidate selection."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix='kiosk-usb-label-')
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.binary = self.root / 'bin'
+        self.binary.mkdir()
+        self.payload = self.root / 'lsblk.json'
+        self.diagnostic = self.root / 'lsblk.stderr'
+        self.config = self.root / 'kiosk.conf'
+        executable = self.binary / 'lsblk'
+        executable.write_text(
+            f'#!{sys.executable}\n'
+            'import os\nfrom pathlib import Path\n'
+            f'os.write(1, Path({str(self.payload)!r}).read_bytes())\n'
+            f'os.write(2, Path({str(self.diagnostic)!r}).read_bytes())\n',
+            encoding='utf-8')
+        executable.chmod(0o755)
+
+    def run_scan(self, records, *, ascii_locale=False, raw_label=None,
+                 stderr=b'', config=None):
+        data = json.dumps({'blockdevices': records}, ensure_ascii=False).encode('utf-8')
+        if raw_label is not None:
+            data = data.replace(b'RAW_LABEL', raw_label)
+        self.payload.write_bytes(data)
+        self.diagnostic.write_bytes(stderr)
+        if config is not None:
+            self.config.write_bytes(config)
+        source = str(Path(usb.__file__).resolve())
+        code = (
+            'import importlib.util,json,locale,sys\nfrom pathlib import Path\n'
+            f'spec=importlib.util.spec_from_file_location("usb",{source!r})\n'
+            'usb=importlib.util.module_from_spec(spec)\nspec.loader.exec_module(usb)\n'
+            'devices=usb.snapshot()\n'
+            'result={"selected":[node["name"] for _,node in usb.candidates(devices)],'
+            '"labels":[node.get("label") for device in devices for node in usb.walk(device)],'
+            '"encoding":locale.getpreferredencoding(False),"utf8_mode":sys.flags.utf8_mode}\n'
+            + (f'result["settings"]=usb.settings(Path({str(self.config)!r}))\n'
+               if config is not None else '')
+            + 'print(json.dumps(result,ensure_ascii=True))\n'
+        )
+        environment = os.environ | {
+            'PATH': str(self.binary) + os.pathsep + os.environ.get('PATH', ''),
+            'LANG': 'C' if ascii_locale else 'C.UTF-8',
+            'LC_ALL': 'C' if ascii_locale else 'C.UTF-8',
+            'PYTHONUTF8': '0' if ascii_locale else '1',
+            'PYTHONCOERCECLOCALE': '0',
+        }
+        result = subprocess.run([sys.executable, '-c', code], env=environment,
+                                capture_output=True, timeout=5)
+        self.assertEqual(result.returncode, 0, result.stderr.decode('utf-8', 'replace'))
+        decoded = json.loads(result.stdout)
+        if ascii_locale:
+            self.assertEqual(decoded['utf8_mode'], 0)
+            self.assertNotEqual(decoded['encoding'].lower().replace('-', ''), 'utf8')
+        return decoded
+
+    def test_utf8_labels_survive_ascii_and_utf8_process_locales(self):
+        for ascii_locale in (True, False):
+            with self.subTest(ascii_locale=ascii_locale):
+                result = self.run_scan([disk(partition(label='ФОТО СЕМЬИ 2026'))],
+                                       ascii_locale=ascii_locale)
+                self.assertEqual(result['selected'], ['/dev/sdb1'])
+                self.assertIn('ФОТО СЕМЬИ 2026', result['labels'])
+
+    def test_legacy_fat_labels_do_not_block_other_drives(self):
+        records = [disk(partition(label='PHOTOS')),
+                   disk(partition(name='/dev/sdc1', label='RAW_LABEL', **{'maj:min': '8:33'}),
+                        name='/dev/sdc', **{'maj:min': '8:32'})]
+        for encoding in ('cp866', 'cp1251'):
+            label = 'ФОТО'.encode(encoding)
+            for ascii_locale in (True, False):
+                with self.subTest(encoding=encoding, ascii_locale=ascii_locale):
+                    result = self.run_scan(records, ascii_locale=ascii_locale, raw_label=label)
+                    self.assertEqual(result['selected'], ['/dev/sdb1', '/dev/sdc1'])
+                    self.assertEqual(result['labels'][-1].encode('utf-8', 'surrogateescape'), label)
+
+    def test_reserved_and_unsafe_records_remain_excluded(self):
+        records = [disk(partition(label='RAW_LABEL')),
+                   disk(partition(label='kiosk_cfg', name='/dev/sdc1'), name='/dev/sdc'),
+                   disk(partition(label='ФОТО', name='/dev/../etc/passwd')),
+                   disk(partition(label='ФОТО', mountpoints=['/home/kiosk/ФОТО'])),
+                   disk(partition(label='ФОТО'), tran='sata')]
+        for ascii_locale in (True, False):
+            with self.subTest(ascii_locale=ascii_locale):
+                result = self.run_scan(records, ascii_locale=ascii_locale,
+                                       raw_label='ФОТО'.encode('cp866'))
+                self.assertEqual(result['selected'], ['/dev/sdb1'])
+
+    def test_non_utf8_diagnostic_does_not_break_successful_scan(self):
+        for ascii_locale in (True, False):
+            with self.subTest(ascii_locale=ascii_locale):
+                result = self.run_scan([disk(partition(label='PHOTOS'))],
+                                       ascii_locale=ascii_locale,
+                                       stderr='Предупреждение'.encode('cp866'))
+                self.assertEqual(result['selected'], ['/dev/sdb1'])
+
+    def test_utf8_configuration_comments_work_with_ascii_process_locale(self):
+        result = self.run_scan([], ascii_locale=True,
+                               config='# Фотографии клиентов\nremovable_devices=yes\n'.encode('utf-8'))
+        self.assertEqual(result['settings']['removable_devices'], 'yes')
+
+    def test_utf8_bom_does_not_hide_disabled_usb_setting(self):
+        result = self.run_scan([], config='\ufeffremovable_devices=no\n'.encode('utf-8'))
+        self.assertEqual(result['settings'].get('removable_devices'), 'no')
 
 
 class Mount(unittest.TestCase):

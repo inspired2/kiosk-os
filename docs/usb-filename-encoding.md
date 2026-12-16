@@ -1,5 +1,9 @@
 # Cyrillic filenames in the upload dialog
 
+For a drive that does not mount when its **volume label** contains Cyrillic,
+see [Cyrillic USB volume labels](usb-volume-labels.md). This page describes file
+and folder names after mounting.
+
 This focused fix applies to `feat/configurable-locale`, based on commit
 `158d00d43095fb5730082ebc11afce5ca80b882b`. It keeps the existing Cage session and
 the previously tested locale, Home, translation and fresh-profile behavior.

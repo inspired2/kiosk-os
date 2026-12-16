@@ -29,12 +29,17 @@ LOG = logging.getLogger('kiosk-usb')
 
 
 def command(*args):
-    return subprocess.run(args, text=True, capture_output=True, timeout=12, check=True)
+    # lsblk can pass legacy FAT/OEM label bytes through its JSON unchanged.
+    # Preserve those bytes without rejecting the entire device scan; labels
+    # never determine device paths or mount destinations. Valid UTF-8 remains
+    # Unicode regardless of the service's locale. Apply this to stderr too.
+    return subprocess.run(args, text=True, encoding='utf-8', errors='surrogateescape',
+                          capture_output=True, timeout=12, check=True)
 
 
 def settings(path=CONFIG):
     result = {}
-    for line in path.read_text().splitlines():
+    for line in path.read_text(encoding='utf-8-sig').splitlines():
         key, sep, value = line.partition('=')
         if sep and not key.lstrip().startswith('#'):
             result[key.strip()] = value.strip()
