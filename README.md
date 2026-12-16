@@ -142,6 +142,11 @@ Contributions are welcome! Please read [CONTRIBUTING.md](CONTRIBUTING.md) for co
 
 Enable `removable_devices=yes` for read-only customer USB mounts. See [USB testing](docs/usb-testing.md) for build, configuration and limitations.
 
+The `feat/usb-only-picker` branch opens a dedicated USB-only upload picker with
+Russian/English labels, multiple-file selection and no Home or system-root
+locations. See [USB-only picker](docs/usb-only-picker.md) for its scope, build
+instructions and kiosk acceptance checks.
+
 Closing the last browser window restarts the homepage with a fresh temporary
 browser profile. Russian and English keyboard layouts are available with
 **Win + Space** switching; each new Cage session starts in Russian. See

@@ -1,6 +1,7 @@
 { config, lib, pkgs, ... }:
 
 let
+  usbPicker = pkgs.callPackage ../lib/kiosk-usb-picker.nix {};
   kioskStartScript = pkgs.writeShellScript "kiosk-start" ''
     set -euo pipefail
 
@@ -107,7 +108,8 @@ let
     esac
 
     # Keep the shell so the EXIT trap removes the profile and reaps wallpaper.
-    ${pkgs.chromium}/bin/chromium \
+    # The portal and browser share a private, supervised session bus.
+    ${usbPicker.session}/bin/kiosk-picker-session \
       $MODE_FLAGS \
       --user-data-dir="$SESSION_DIR/profile" \
       --disk-cache-dir="$XDG_CACHE_HOME/chromium" \

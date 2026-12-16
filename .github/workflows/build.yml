@@ -10,6 +10,7 @@ on:
       - fix/stateless-browser-session
       - fix/browser-home-translation
       - feat/configurable-locale
+      - feat/usb-only-picker
     tags: [ 'v*' ]
   pull_request:
     branches: [ master ]
@@ -28,8 +29,14 @@ jobs:
           extra_nix_config: |
             experimental-features = nix-command flakes
 
-      - name: Test USB automount and browser sessions
+      - name: Test USB automount, USB picker and browser sessions
         run: python3 -m unittest discover -s tests -v
+
+      - name: Check native USB picker and Chromium fallback guard
+        run: >-
+          nix build --no-link
+          .#checks.x86_64-linux.usb-picker-backend
+          .#checks.x86_64-linux.usb-picker-gtk-guard
 
       - name: Build ISO
         run: nix build .#iso

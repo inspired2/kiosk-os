@@ -64,8 +64,10 @@ the website acceptance check.
 ## Acceptance checks (not executed on physical hardware)
 
 1. With the kiosk running, attach a FAT32 drive with images. Wait a few seconds.
-   In your web application open its upload control. Go to Home > USB, or enter
-   `/run/media/kiosk` in the file chooser. Select and upload files.
+   In your web application open its upload control. On `feat/usb-only-picker`,
+   select a drive from the USB-only list and follow the
+   [restricted picker checks](usb-only-picker.md). Earlier automount-only
+   branches use Home > USB or `/run/media/kiosk` in the ordinary chooser.
 2. Repeat with exFAT and a clean NTFS drive, including a multi-partition drive,
    a drive without a partition table, and a drive connected before boot.
 3. Attach two drives, verify both are visible, and remove/reinsert each. Verify
@@ -108,8 +110,10 @@ udiskie, polkit changes or desktop packages. A filesystem can still contain
 malformed or hostile data; read-only/noexec flags are not a complete security
 boundary. Keep the kernel and Chromium updated. The existing NixOS 24.11 pin is
 unchanged and is no longer a supported release; upgrade before public deployment.
-The ordinary Chromium file picker may allow browsing other readable local
-paths. This patch is not a filesystem sandbox or a complete kiosk security audit.
+The earlier automount-only branches retain the ordinary Chromium file picker,
+which may allow browsing other readable local paths. `feat/usb-only-picker`
+restricts upload selection as described in [its guide](usb-only-picker.md).
+Neither change is a filesystem sandbox or a complete kiosk security audit.
 Also, the existing configuration loader looks for a partition labeled KIOSK_CFG
 without proving it is on the trusted boot disk; protect the boot/config media
 and harden that loader before exposing uncontrolled boot-time USB insertion.
