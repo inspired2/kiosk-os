@@ -32,6 +32,9 @@ jobs:
       - name: Test USB automount, USB picker and browser sessions
         run: python3 -m unittest discover -s tests -v
 
+      - name: Check SSH configuration and administrator keys
+        run: nix build --no-link .#checks.x86_64-linux.admin-ssh
+
       - name: Check native USB picker and Chromium fallback guard
         run: >-
           nix build --no-link

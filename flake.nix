@@ -98,6 +98,13 @@
     });
 
     checks.x86_64-linux = {
+      admin-ssh = import ./lib/kiosk-admin-ssh-check.nix {
+        pkgs = kioskIso.pkgs;
+        configurations = {
+          live = kioskIso.config;
+          disk = kioskDisk.config;
+        };
+      };
       usb-picker-gtk-guard = usbPicker.guard.tests;
       usb-picker-previews = usbPicker.imagePreview.tests;
       usb-picker-backend = kioskIso.pkgs.runCommand "kiosk-usb-picker-backend-check" {} ''

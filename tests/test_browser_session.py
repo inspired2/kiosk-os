@@ -245,6 +245,36 @@ Path(sys.argv[sys.argv.index("-o") + 1]).write_bytes(b"test wallpaper")
             "LANGUAGE": locale.split("_", 1)[0],
         })
 
+    def test_ssh_key_comments_do_not_stop_the_browser(self):
+        # SSH validates these values separately. Even an invalid key must not
+        # feed its free-form comment into the browser's shell-value parser.
+        settings = (DEFAULT_CONFIG_TEXT
+                    + "admin_ssh_key=ssh-ed25519 key-one Alice's laptop\n"
+                    + 'admin_ssh_key=ssh-ed25519 key-two Bob"s laptop\n')
+        completed, report, _ = self.run_launcher(config_text=settings)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assert_private_fresh_session(report)
+
+    def test_ssh_key_comments_do_not_stop_idle_configuration_loading(self):
+        self.config.write_text("session_idle=0\ndpms_idle=0\n"
+                               "admin_ssh_key=ssh-ed25519 key-one Alice's laptop\n"
+                               'admin_ssh_key=ssh-ed25519 key-two Bob"s laptop\n')
+        source = (ROOT / "modules/power.nix").read_text()
+        start = 'idleWatcherScript = pkgs.writeShellScript "kiosk-idle-watcher" \'\''
+        body = source.split(start, 1)[1].split("\n  '';", 1)[0]
+        body = textwrap.dedent(body).replace("''${", "${")
+        body = body.replace('CONFIG_FILE="/etc/kiosk/config"',
+                            f'CONFIG_FILE="{self.config}"')
+        body = body.replace("${pkgs.sway}/bin/swaymsg", "/unused-swaymsg")
+        body = body.replace("${pkgs.swayidle}/bin/swayidle", "/unused-swayidle")
+        # Substitute only the terminal sleep; exercise the real parser. This
+        # does not claim that the existing idle/Cage integration works.
+        body = body.replace("exec sleep infinity", "printf 'idle-ready\\n'")
+        completed = subprocess.run(["bash", "-c", body], capture_output=True,
+                                   text=True, timeout=5)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertEqual(completed.stdout, "idle-ready\n")
+
     def test_locale_from_effective_config_overrides_inherited_language(self):
         inherited_env = {
             "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8",

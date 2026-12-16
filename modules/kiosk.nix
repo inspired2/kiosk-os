@@ -56,6 +56,9 @@ let
       while IFS='=' read -r key value; do
         [[ "$key" =~ ^#.*$ || -z "$key" ]] && continue
         key=$(echo "$key" | xargs)
+        # Public-key comments may contain quotes; only the SSH helper parses
+        # these repeated entries. They must not interrupt browser startup.
+        [ "$key" = "admin_ssh_key" ] && continue
         if [ "$key" = "locale" ]; then
           # A malformed locale must not prevent the browser from starting.
           KIOSK_LOCALE=$(printf '%s\n' "''${value%$'\r'}" | xargs 2>/dev/null) || KIOSK_LOCALE=""

@@ -19,7 +19,7 @@ Existing kiosk solutions like [Porteus Kiosk](https://porteus-kiosk.org/) have m
 - **USB lockdown** — Block mass storage devices (keyboards/mice still work)
 - **Custom wallpaper** — Boot splash and background from URL
 - **Silent boot** — No GRUB menu, no kernel messages, just your logo
-- **SSH admin access** — Optional remote management via SSH key
+- **SSH admin access** — Opt-in public-key login; multiple administrator keys
 - **Automatic security updates** — NixOS handles updates declaratively
 - **Fully reproducible** — Same config always builds the exact same image
 
@@ -95,6 +95,11 @@ dpms_idle=60
 ```
 
 Full parameter reference: [docs/configuration.md](docs/configuration.md)
+
+For SSH, set `admin_ssh=yes` and add a complete `admin_ssh_key=` line for each
+administrator in the effective configuration, then reboot. Connect as `admin`
+on port 22 using the matching private key. See
+[SSH administration](docs/ssh-administration.md) for setup and troubleshooting.
 
 ## Building from Source
 

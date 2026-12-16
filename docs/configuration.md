@@ -155,9 +155,30 @@ The config partition (`KIOSK_CFG`) on the internal disk is a separate FAT32 part
 
 | Parameter | Values | Default | Description |
 |---|---|---|---|
-| `admin_ssh` | `yes`, `no` | `no` | Enable SSH access for remote management |
-| `admin_ssh_key` | SSH public key | — | Authorized SSH key for the admin user |
-| `admin_ssh_port` | port number | `22` | *Planned.* SSH port |
+| `admin_ssh` | `yes`, `no` | `no` | Start SSH on TCP 22 when explicitly enabled with valid public keys |
+| `admin_ssh_key` | SSH public key | — | Public key for the `admin` account; repeat this setting for multiple administrators |
+| `admin_ssh_port` | `22` | `22` | Custom ports are not implemented; a non-22 value prevents SSH startup |
+
+For example, use one complete public key per line:
+
+```ini
+admin_ssh=yes
+admin_ssh_key=ssh-ed25519 REPLACE_WITH_FIRST_PUBLIC_KEY_DATA first-admin
+admin_ssh_key=ssh-ed25519 REPLACE_WITH_SECOND_PUBLIC_KEY_DATA second-admin
+```
+
+Replace the example key data with the actual contents of each administrator's
+`.pub` file. Do not copy the private key. Up to 32 entries are accepted; repeated
+identical keys are installed once. Every active entry must be valid. SSH remains
+off if the setting is absent/disabled, no key is supplied, or any key is invalid.
+
+These settings are read from the effective configuration after local/remote
+loading. If `kiosk_config` fetches a remote file, put the SSH settings and all
+keys in that file. Reboot after changing them. Connect as `admin`, using the
+matching private key on your PC. Password and root SSH logins are disabled.
+See [SSH administration](ssh-administration.md) for setup, multiple-key
+management and connection troubleshooting. Older images without this fix must
+be rebuilt; editing their `kiosk.conf` alone cannot add the missing service.
 
 ## USB uploads
 
