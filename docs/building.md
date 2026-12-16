@@ -20,14 +20,14 @@ experimental-features = nix-command flakes
 ```bash
 git clone https://github.com/inspired2/kiosk-os.git
 cd kiosk-os
-git switch --detach v1.0.0
+git switch --detach v1.1.0
 nix build .#iso
 ```
 
 The ISO will be at `result/iso/kiosk-os.iso`.
 
 For ongoing development use `git switch main` instead of the release tag.
-The release workflow copies the ISO to `kiosk-os-v1.0.0-x86_64.iso` and publishes
+The release workflow copies the ISO to `kiosk-os-v1.1.0-x86_64.iso` and publishes
 it with `SHA256SUMS`; the internal Nix output keeps its existing filename.
 See [Releasing](releasing.md) for version metadata and the publication process.
 

@@ -1,12 +1,9 @@
 # USB-only upload picker
 
-Branch: `feat/usb-only-picker`.
-Base: `feat/configurable-locale` at
-`225163f78a8e04fe1d5005c01ccf6e5dc79f456b`, including the USB UTF-8 filename fix.
-
-This branch replaces Chromium's upload dialog with a small picker that starts
-at a list of mounted customer USB drives. It keeps the Cage session used by the
-locale branch. The separate configurable-controls/Sway branch is not included.
+The USB-only upload picker is included in `main` starting with version 1.1.0.
+It replaces Chromium's upload dialog with a small picker that starts at a list
+of mounted customer USB drives. It keeps the existing Cage session and
+configurable Russian/English locale.
 
 ## Configuration and customer workflow
 
@@ -23,10 +20,10 @@ Keep the existing network and whitelist settings. If `kiosk_config` fetches a
 remote configuration, put these settings in that remote file too: the existing
 local/remote precedence is unchanged. Set `locale=en_US.UTF-8` for English
 picker labels. No new configuration key is required; the restricted picker is
-always used by this branch's kiosk launcher.
+always used by the kiosk launcher.
 
 1. Connect the customer USB drive and open the website's file upload control.
-2. Select a drive from **USB-накопители / USB drives**. The first version uses
+2. Select a drive from **USB-накопители / USB drives**. The picker uses
    stable names such as `USB 8:17`, rather than the volume's untrusted label.
 3. Open its folders and select files. Double-click or select a folder and press
    **Открыть / Open** to enter it. Multiple selection is available when the
@@ -153,10 +150,11 @@ nix build --no-link \
 nix build .#iso
 ```
 
-The Build ISO workflow runs these tests when pushed to `feat/usb-only-picker`,
-then uploads the ISO as `kiosk-os-iso`. A text configuration update alone cannot
-install this code; boot the new image or install the newly built version using
-the existing installation workflow.
+The Build ISO workflow runs these tests before building the image, then uploads
+the ISO and checksum as the `kiosk-os-iso` Actions artifact. Version tags also
+publish the versioned assets described in [Releasing](releasing.md). A text
+configuration update alone cannot install this code; boot the new image or
+install the newly built version using the existing installation workflow.
 
 Automated checks exercise the filesystem boundary, request options and
 cancellation, Cyrillic names, device removal/replacement, real subprocess

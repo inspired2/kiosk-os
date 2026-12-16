@@ -1,16 +1,15 @@
-# USB automount: test release
+# USB automount testing
 
 ## Build and configuration
 
-The browser-restart/config-partition fix is based on the working USB-automount
-version at commit `52e83d73ae835c7ea04c086c02c514613237d623`. The USB automount
-daemon and the NixOS 24.11 dependency pin are unchanged.
+Version 1.1 on `main` includes the USB-only picker, image previews and the
+Cyrillic volume-label fix. See the [release notes](releases/v1.1.0.md) for
+the confirmed hardware checks and remaining acceptance tests. The NixOS 24.11
+dependency pin is unchanged.
 
-Build using `nix build .#iso` (Linux x86_64 with Nix and flakes) or push to the
-`feature/usb-automount`, `fix/usb-browser-restart-config` or
-`fix/stateless-browser-session` branch of the fork.
-The Build ISO workflow runs the
-Python tests, builds the ISO and uploads `kiosk-os-iso` as a workflow artifact.
+Build using `nix build .#iso` (Linux x86_64 with Nix and flakes) or push to `main`.
+The Build ISO workflow runs the Python and native checks, builds the ISO and
+uploads the image and checksum as the `kiosk-os-iso` workflow artifact.
 Download the artifact from the Actions run, unpack it and flash the ISO to a
 spare device using your usual method. Do not overwrite your working kiosk until
 validated.
@@ -61,14 +60,14 @@ from an exited browser. Each browser launch now gets its own temporary profile;
 see [Browser session reset](browser-session-reset.md) for cleanup behavior and
 the website acceptance check.
 
-## Acceptance checks (not executed on physical hardware)
+## Hardware acceptance checks
 
 1. With the kiosk running, attach a FAT32 drive with images. Wait a few seconds.
-   In your web application open its upload control. On `feat/usb-only-picker`,
+   In your web application open its upload control. In version 1.1 and later,
    select a drive from the USB-only list and follow the
    [restricted picker checks](usb-only-picker.md). Earlier automount-only
    branches use Home > USB or `/run/media/kiosk` in the ordinary chooser.
-2. Repeat with exFAT and a clean NTFS drive, including a multi-partition drive,
+2. Repeat with FAT16, exFAT and a clean NTFS drive, including a multi-partition drive,
    a drive without a partition table, and a drive connected before boot.
 3. Attach two drives, verify both are visible, and remove/reinsert each. Verify
    removed directories disappear and rapid reinsertion does not retain stale mounts.
@@ -89,8 +88,10 @@ findmnt -rn -o TARGET,SOURCE,FSTYPE,OPTIONS | grep /run/media/kiosk/
 ls -l /home/kiosk/USB/
 ```
 
-The original SSH configuration mechanism is not repaired by this change; use
-an administrator-controlled debug image or VM if you lack shell access.
+Version 1.1 includes the SSH startup and multiple-key fixes described in
+[SSH administration](ssh-administration.md). Real kiosk login with each
+configured key remains an acceptance check; automated validation alone does
+not establish network access to the physical kiosk.
 
 ## Validation and limitations
 
@@ -110,9 +111,9 @@ udiskie, polkit changes or desktop packages. A filesystem can still contain
 malformed or hostile data; read-only/noexec flags are not a complete security
 boundary. Keep the kernel and Chromium updated. The existing NixOS 24.11 pin is
 unchanged and is no longer a supported release; upgrade before public deployment.
-The earlier automount-only branches retain the ordinary Chromium file picker,
-which may allow browsing other readable local paths. `feat/usb-only-picker`
-restricts upload selection as described in [its guide](usb-only-picker.md).
+Version 1.0 and earlier automount-only branches retain the ordinary Chromium
+file picker, which may allow browsing other readable local paths. Version 1.1
+restricts upload selection as described in [the picker guide](usb-only-picker.md).
 Neither change is a filesystem sandbox or a complete kiosk security audit.
 Also, the existing configuration loader looks for a partition labeled KIOSK_CFG
 without proving it is on the trusted boot disk; protect the boot/config media

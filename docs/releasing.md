@@ -1,7 +1,8 @@
 # Releasing kiosk-os
 
-`main` is the release branch. The first numbered release is **1.0.0**, tagged
-**`v1.0.0`**. Feature development continues on separate branches.
+`main` is the release branch. The current release configuration is **1.1.0**,
+tagged **`v1.1.0`**. The first numbered release remains available as `v1.0.0`.
+Feature development continues on separate branches.
 
 ## Version metadata
 
@@ -26,12 +27,12 @@ rejects a tag that differs from `v<version>` and requires a nonempty notes file.
    remaining limits in the release notes.
 5. Commit the release configuration before creating an annotated tag.
 
-For v1.0.0, once `main` contains the reviewed merge and release configuration:
+For v1.1.0, once `main` contains the reviewed merge and release configuration:
 
 ```sh
 git switch main
-git tag -a v1.0.0 -m "kiosk-os v1.0.0"
-git push --atomic origin main refs/tags/v1.0.0
+git tag -a v1.1.0 -m "kiosk-os v1.1.0"
+git push --atomic origin main refs/tags/v1.1.0
 ```
 
 Do not recreate the tag if it already exists. When importing a prepared Git
@@ -42,17 +43,15 @@ imported branch and exact tag. No force-push or broad `--tags` push is needed.
 
 Set the repository's default branch to `main` after it exists remotely. An
 authenticated repository owner can do this in GitHub Settings → General →
-Default branch, or with GitHub CLI:
-
-```sh
-gh repo edit inspired2/kiosk-os --default-branch main
-```
+Default branch. The release commands above use ordinary Git.
 
 The existing Build ISO workflow runs on pushes to `main` and tags `v*`.
 For a version tag it:
 
 1. Checks the tag against `VERSION` and verifies the release notes.
-2. Runs the Python regression suite and builds `nix build .#iso`.
+2. Runs the Python regression suite and all five native checks: USB label
+   decoding, SSH configuration, the picker backend, GTK fallback protection
+   and image previews. It then builds `nix build .#iso`.
 3. Copies `result/iso/kiosk-os.iso` to
    `dist/kiosk-os-v<version>-x86_64.iso`.
 4. Generates and verifies `dist/SHA256SUMS`.
@@ -66,10 +65,10 @@ tag and retry the failed job after resolving a transient runner/build failure.
 If the source needs changes, use a new version/tag rather than moving a
 published tag.
 
-For v1.0.0 the intended assets are:
+For v1.1.0 the intended assets are:
 
 ```text
-kiosk-os-v1.0.0-x86_64.iso
+kiosk-os-v1.1.0-x86_64.iso
 SHA256SUMS
 ```
 

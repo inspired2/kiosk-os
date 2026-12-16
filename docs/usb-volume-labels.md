@@ -1,8 +1,8 @@
 # Cyrillic USB volume labels
 
-This fix is included in `main` and `feat/usb-only-picker`. It addresses a drive
-that fails to automount with a Cyrillic volume label but mounts when the same label is changed
-to Latin letters. No label change, formatting or new kiosk.conf option is
+This fix is included in version 1.1 on `main`. It addresses a drive that fails
+to automount with a Cyrillic volume label but mounts when the same label is
+changed to Latin letters. No label change, formatting or new kiosk.conf option is
 required after installing the updated image.
 
 ## Cause
