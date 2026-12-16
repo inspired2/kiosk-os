@@ -79,6 +79,12 @@ display-free loader/type check. CI treats failure to start or complete this
 check as a build failure. Xvfb is a test dependency; the deployed kiosk still
 uses Cage and Wayland.
 
+The lifecycle test supplies the guarded GTK package's compiled GSettings
+schemas, desktop schemas, icon themes, image loaders and fonts explicitly.
+Writable XDG directories under the isolated build directory hold GTK state
+and font caches. Resource checks run before display startup; the test does not
+depend on a desktop session or a writable home directory on the CI runner.
+
 The backend and preview checks exercise the target PyGObject/GTK APIs and
 Pillow decoder, including Cyrillic text, raw image buffers, EXIF orientation
 and 16-bit grayscale images. Automated checks supplement the physical kiosk

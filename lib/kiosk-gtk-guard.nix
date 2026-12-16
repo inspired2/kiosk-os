@@ -1,4 +1,6 @@
-{ lib, stdenv, gtk3, gtk4, pkg-config, runCommand, xvfb-run }:
+{ lib, stdenv, gtk3, gtk4, pkg-config, runCommand, xvfb-run,
+  glib, gsettings-desktop-schemas, adwaita-icon-theme, hicolor-icon-theme,
+  shared-mime-info, librsvg, fontconfig, makeFontsConf, dejavu_fonts }:
 
 let
   # Review both this patch and Chromium's GTK loader if the pin is upgraded.
@@ -90,16 +92,50 @@ let
 
   lifecycleTests = runCommand "kiosk-gtk-guard-lifecycle-tests" {
     nativeBuildInputs = [ xvfb-run ];
+    # This unwrapped test binary needs the runtime data normally supplied by
+    # wrapGAppsHook. Use the guarded package's name, whose pname is overridden.
+    GSETTINGS_SCHEMA_DIR = "${gtk}/share/gsettings-schemas/${gtk.name}/glib-2.0/schemas";
+    GSETTINGS_BACKEND = "memory";
+    XDG_DATA_DIRS = lib.concatStringsSep ":" [
+      "${gsettings-desktop-schemas}/share/gsettings-schemas/${gsettings-desktop-schemas.name}"
+      "${adwaita-icon-theme}/share"
+      "${hicolor-icon-theme}/share"
+      "${shared-mime-info}/share"
+    ];
+    GDK_PIXBUF_MODULE_FILE = "${lib.getLib librsvg}/lib/gdk-pixbuf-2.0/2.10.0/loaders.cache";
+    FONTCONFIG_FILE = makeFontsConf {
+      fontDirectories = [ dejavu_fonts.minimal ];
+      impureFontDirectories = [];
+      includes = [];
+    };
+    GIO_USE_VFS = "local";
+    NO_AT_BRIDGE = "1";
   } ''
     # Exercise actual GTK windows separately from the display-free loader
     # check, so a host without Unix sockets can still run the latter. This
     # display check is mandatory in CI; inability to start Xvfb is a failure.
     # Xvfb is only a build-time dependency; the kiosk session remains Wayland.
     mkdir -p "$out"
+    # Nix's build HOME is not writable. Keep GTK state and font caches in the
+    # isolated build directory without depending on the runner's desktop.
+    export XDG_CACHE_HOME="$TMPDIR/kiosk-gtk-cache"
+    export XDG_CONFIG_HOME="$TMPDIR/kiosk-gtk-config"
+    export XDG_DATA_HOME="$TMPDIR/kiosk-gtk-data"
+    export XDG_RUNTIME_DIR="$TMPDIR/kiosk-gtk-runtime"
+    install -d -m700 "$XDG_CACHE_HOME/fontconfig" "$XDG_CONFIG_HOME" \
+      "$XDG_DATA_HOME" "$XDG_RUNTIME_DIR"
+
+    # Check the resources before opening a display, so a missing schema or
+    # unwritable font cache is reported separately from chooser assertions.
+    ${lib.getBin glib}/bin/gsettings get org.gtk.Settings.FileChooser sort-column \
+      > "$out/schema.stdout"
+    ${lib.getBin fontconfig}/bin/fc-cache --force
+    printf 'GTK schemas and font cache are ready.\n'
+
     # Preload the guard into the test, not into Xvfb or its helper processes.
     # Also bound display startup and GTK initialization, outside the C test's
     # per-callback deadlines. A timeout fails this mandatory check.
-    GDK_BACKEND=x11 GSETTINGS_BACKEND=memory \
+    GDK_BACKEND=x11 \
       timeout --signal=TERM --kill-after=5s 60s xvfb-run -a -e /dev/stderr env \
       LD_PRELOAD=${loader}/lib/libkiosk-gtk-guard.so \
       LD_LIBRARY_PATH=${lib.makeLibraryPath [ gtk ]} \
