@@ -78,6 +78,8 @@
       configFile = ./configs/usb.conf;
     };
 
+    usbPicker = kioskIso.pkgs.callPackage ./lib/kiosk-usb-picker.nix {};
+
     forAllSystems = nixpkgs.lib.genAttrs [
       "x86_64-linux"
       "aarch64-linux"
@@ -110,6 +112,15 @@
           disk = kioskDisk.config;
         };
       };
+      usb-picker-gtk-guard = usbPicker.guard.tests;
+      usb-picker-previews = usbPicker.imagePreview.tests;
+      usb-picker-backend = kioskIso.pkgs.runCommand "kiosk-usb-picker-backend-check" {} ''
+        export LOCALE_ARCHIVE=${kioskIso.pkgs.glibcLocales}/lib/locale/locale-archive
+        for kiosk_test_locale in en_US.UTF-8 ru_RU.UTF-8; do
+          LC_ALL="$kiosk_test_locale" ${usbPicker.backend}/bin/kiosk-usb-picker-portal --check
+        done
+        touch "$out"
+      '';
     };
   };
 }

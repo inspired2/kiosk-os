@@ -1,7 +1,7 @@
 # Cyrillic USB volume labels
 
-This fix is included in `main` and `feat/usb-only-picker`. It addresses a drive that fails to
-automount with a Cyrillic volume label but mounts when the same label is changed
+This fix is included in `main` and `feat/usb-only-picker`. It addresses a drive
+that fails to automount with a Cyrillic volume label but mounts when the same label is changed
 to Latin letters. No label change, formatting or new kiosk.conf option is
 required after installing the updated image.
 
@@ -28,7 +28,8 @@ It does not guess whether a label uses CP866, CP1251 or another legacy encoding.
 
 Labels are used only to exclude reserved `KIOSK_*` media. They do not determine
 the mount source or destination. Mounts still use a verified device path and
-the stable `/run/media/kiosk/USB-MAJOR-MINOR` directory.
+the stable `/run/media/kiosk/USB-MAJOR-MINOR` directory. The USB-only picker
+continues to show stable USB identifiers rather than the volume label.
 
 The automounter also reads its configuration explicitly as UTF-8, accepting an
 optional UTF-8 BOM. Cyrillic comments no longer depend on the daemon locale,
@@ -61,8 +62,8 @@ nix build --no-link .#checks.x86_64-linux.usb-automount
    replace the automounter in an older image.
 2. Keep the existing failing drive's Cyrillic label, including uppercase
    letters, and insert it. Do not format it or rename its files for this test.
-3. Open the website's upload control. Locate the mounted drive, open a photo
-   folder, check previews and upload a photo.
+3. Open the website's upload control. Expect the drive in the USB-only list;
+   open a photo folder, check previews and upload a photo.
 4. Insert an additional Latin-labelled drive and confirm both are available.
 5. Remove/reinsert the Cyrillic-labelled drive and repeat after a browser
    session reset. If available, repeat with FAT32, exFAT and NTFS media.

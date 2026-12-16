@@ -128,7 +128,9 @@ Path(sys.argv[sys.argv.index("-o") + 1]).write_bytes(b"test wallpaper")
             "/tmp/kiosk-homepage-override": str(self.homepage_override),
             "/etc/kiosk/wallpaper-default.jpg": str(self.default_wallpaper),
             "/tmp/wallpaper.jpg": str(self.base / "remote-wallpaper.jpg"),
-            "${pkgs.chromium}/bin/chromium": str(self.browser),
+            # The runner has its own lifecycle tests. Here the fake browser
+            # observes the launcher arguments and disposable profile directly.
+            "${usbPicker.session}/bin/kiosk-picker-session": str(self.browser),
             "${pkgs.swaybg}/bin/swaybg": str(self.wallpaper),
             "${pkgs.curl}/bin/curl": str(self.curl),
         }

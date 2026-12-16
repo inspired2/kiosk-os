@@ -162,5 +162,5 @@ nix build --no-link .#checks.x86_64-linux.admin-ssh
 On a rebuilt kiosk, check that each configured private key can log in, an
 unconfigured key is refused, and setting `admin_ssh=no` stops the listener after
 reboot. Remove one of two configured keys and reboot: only the remaining key
-should authenticate. Browser reset and read-only USB uploads should remain
+should authenticate. Browser reset and USB-only upload behavior should remain
 available during an administrator session.
