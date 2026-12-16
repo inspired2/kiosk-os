@@ -32,6 +32,9 @@ jobs:
       - name: Test USB automount, USB picker and browser sessions
         run: python3 -m unittest discover -s tests -v
 
+      - name: Check USB volume-label decoding
+        run: nix build --no-link .#checks.x86_64-linux.usb-automount
+
       - name: Check SSH configuration and administrator keys
         run: nix build --no-link .#checks.x86_64-linux.admin-ssh
 

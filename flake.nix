@@ -98,6 +98,13 @@
     });
 
     checks.x86_64-linux = {
+      usb-automount = import ./lib/kiosk-usb-automount-check.nix {
+        pkgs = kioskIso.pkgs;
+        configurations = {
+          live = kioskIso.config;
+          disk = kioskDisk.config;
+        };
+      };
       admin-ssh = import ./lib/kiosk-admin-ssh-check.nix {
         pkgs = kioskIso.pkgs;
         configurations = {

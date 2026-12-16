@@ -183,6 +183,9 @@ target system; the development host cannot substitute for it.
    appears beside the name, selecting it shows a larger preview on the right,
    and the site receives the original photo. Include a portrait JPEG with
    EXIF orientation, a transparent PNG and a WebP image.
+   Repeat with a Cyrillic volume label, including uppercase letters. The drive
+   should still appear under its stable USB identifier; see the
+   [volume-label regression](usb-volume-labels.md).
 3. Upload several photos using Ctrl+A and Shift selection. Check the website's
    file-type filters and cancellation. The picker should close and return
    focus to Chromium after Open or Cancel.
