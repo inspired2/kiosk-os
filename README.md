@@ -54,7 +54,15 @@ See [configs/full.conf](configs/full.conf) for all available options.
 
 ```bash
 sudo dd if=kiosk-os.iso of=/dev/sdX bs=4M status=progress
+sync
 ```
+
+Use the whole USB device for `/dev/sdX`; this overwrites its contents. Images
+built from this USB variant include a 64 MiB FAT32 partition labeled
+`KIOSK_CFG`. Reconnect the drive after flashing and edit `kiosk.conf` at the
+root of that partition, then safely eject. The initial file enables USB file
+uploads and keeps automatic disk installation disabled (`auto_install=no`).
+Set its `homepage` to your application before booting.
 
 ### 4. Boot
 
@@ -64,7 +72,7 @@ Plug the USB stick into your kiosk PC, power on. That's it.
 
 kiosk-os uses a simple `key=value` config format. The config can be:
 
-- **Embedded on the USB stick** (written by the setup wizard)
+- **On the USB stick** (`KIOSK_CFG/kiosk.conf`, created when building the ISO)
 - **Fetched from a URL** on every boot (for fleet management)
 
 ```ini
@@ -129,3 +137,17 @@ Contributions are welcome! Please read [CONTRIBUTING.md](CONTRIBUTING.md) for co
 ## License
 
 [AGPL-3.0](LICENSE)
+
+### USB automount (feature branch)
+
+Enable `removable_devices=yes` for read-only customer USB mounts. See [USB testing](docs/usb-testing.md) for build, configuration and limitations.
+
+Closing the last browser window restarts the homepage with a fresh temporary
+browser profile. Russian and English keyboard layouts are available with
+**Win + Space** switching; each new Cage session starts in Russian. See
+[Browser session reset](docs/browser-session-reset.md) for deployment and
+photo-selection and keyboard acceptance checks.
+
+The browser Home button returns to the effective configured `homepage`.
+Chromium's built-in translation prompts are disabled. See
+[Browser configuration](docs/configuration.md#browser) for the navigation behavior.

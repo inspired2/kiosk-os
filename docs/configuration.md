@@ -24,10 +24,50 @@ kiosk-os uses a simple `key=value` configuration format. Lines starting with `#`
 
 | Parameter | Values | Default | Description |
 |---|---|---|---|
-| `homepage` | URL | `https://example.com` | **Required.** The URL shown in the kiosk browser |
+| `homepage` | URL | `https://example.com` | **Required.** Startup URL and the browser Home button's destination |
 | `browser_mode` | `kiosk`, `fullscreen` | `kiosk` | Browser UI mode (see below) |
+| `locale` | `ru_RU.UTF-8`, `en_US.UTF-8` | `en_US.UTF-8` | Chromium interface and native file chooser language |
 | `whitelist` | domains (pipe-separated) | — | Only allow these domains. All others are blocked |
 | `right_mouse_click` | `yes`, `no` | `yes` | *Planned.* Allow right-click context menu |
+
+The Home button uses the same resolved `homepage` as the startup tab. A
+successfully fetched remote configuration supplies that URL; otherwise the
+existing local/default configuration is used. The destination must be permitted
+by your whitelist. The installer temporarily uses its own start/Home URL while
+its override is active.
+
+Home performs normal navigation within the current session. Closing the final
+browser window starts the separate fresh session described in
+[Browser session reset](browser-session-reset.md).
+
+Chromium's built-in translation is disabled by the managed policy
+`TranslateEnabled=false`. This suppresses the automatic translation proposal and
+the browser's manual translate controls. No extra `kiosk.conf` setting is needed.
+
+### Interface language
+
+Set the language in the effective `kiosk.conf`:
+
+```ini
+# Russian browser prompts, menus and native file chooser
+locale=ru_RU.UTF-8
+```
+
+Use `locale=en_US.UTF-8` for English. These are the two supported values; a
+missing setting uses English, and an empty, unsupported or malformed value
+logs a warning and falls back to English without stopping the browser.
+
+Both locales are included in the image. One updated build is required to add
+this setting; after that, changing between Russian and English only requires
+editing the configuration and rebooting the kiosk. If `kiosk_config` fetches a
+remote configuration successfully, that file replaces the local configuration:
+put `locale` in the remote file in that case.
+
+The launcher sets the language before each new Chromium session. The setting
+does not translate website content or change the page layout. Win + Space
+continues to switch between the fixed Russian and English keyboard layouts
+regardless of the interface language. Session data is still cleared when the
+last browser window closes.
 
 ### Browser Modes
 
@@ -47,7 +87,14 @@ kiosk-os uses a simple `key=value` configuration format. Lines starting with `#`
 | `wallpaper` | URL | — | Wallpaper image URL, downloaded at boot |
 | `hide_mouse` | seconds (integer) | `0` | *Planned.* Hide cursor after N seconds of inactivity |
 | `timezone` | tz string | `Europe/Berlin` | System timezone |
-| `primary_keyboard_layout` | layout code | `us` | *Planned.* Keyboard layout (e.g., `de`, `fr`, `es`) |
+| `primary_keyboard_layout` | layout code | — | *Planned config key.* This USB build uses the fixed layouts described below. |
+
+This USB build enables **Russian and English (US)** in Cage, with Russian as
+the initial layout. Press **Win + Space** to switch in the browser or file
+picker. The setting is applied before the compositor initializes its keyboard,
+and each new Cage session starts in Russian. No `kiosk.conf` change is needed;
+`primary_keyboard_layout` and `secondary_keyboard_layout` are not currently
+used to select the layouts.
 
 ## Power Management
 
@@ -75,7 +122,7 @@ scheduled_action=Monday-03:00 Tuesday-03:00 Wednesday-03:00 Thursday-03:00 Frida
 
 | Parameter | Values | Default | Description |
 |---|---|---|---|
-| `removable_devices` | `yes`, `no` | `yes` | Allow USB mass storage devices. Keyboards and mice always work |
+| `removable_devices` | `yes`, `no` | `yes` | Automatically mount supported customer USB storage read-only. Keyboards and mice always work |
 | `shutdown_menu` | `yes`, `no` | `yes` | Allow Ctrl+Alt+Del shutdown menu |
 
 ## Remote Configuration
@@ -111,3 +158,30 @@ The config partition (`KIOSK_CFG`) on the internal disk is a separate FAT32 part
 | `admin_ssh` | `yes`, `no` | `no` | Enable SSH access for remote management |
 | `admin_ssh_key` | SSH public key | — | Authorized SSH key for the admin user |
 | `admin_ssh_port` | port number | `22` | *Planned.* SSH port |
+
+## USB uploads
+
+Set `removable_devices=yes` in the effective local or remote configuration. The
+headless `kiosk-usb-automount` system service polls for USB storage and mounts
+supported filesystems (FAT16/FAT32, exFAT, NTFS using the kernel ntfs3 driver) at
+`/run/media/kiosk/USB-<major>-<minor>`. In Chromium's file chooser, open the
+`USB` link in the kiosk user's home directory (`/home/kiosk/USB`), or navigate
+directly to `/run/media/kiosk`. No external file manager or desktop is needed.
+
+Mounts are read-only (`ro,nodev,nosuid,noexec`) and accessible to the kiosk
+user. Multiple drives and partitions are supported. The service detaches its
+mounts after media removal, when `removable_devices=no`, or when it stops.
+Filenames are exposed as UTF-8 independently of the browser UI `locale`:
+FAT16/FAT32 uses `utf8=1`, while exFAT and NTFS3 use `iocharset=utf8`. This
+prevents Cyrillic Unicode filenames on FAT media from becoming literal `?`
+characters under the kernel's legacy default encoding. A new image containing
+this fix is required; changing `locale` alone does not change mount encoding.
+See [USB filename encoding](usb-filename-encoding.md) for validation and checks.
+
+It skips disks with KIOSK_OS, KIOSK_CFG, KIOSK_ROOT or KIOSK_EFI labels,
+ISO9660 filesystems, EFI partitions, non-data device mappings, or existing
+mounts outside the USB directory. The live disk installer takes precedence.
+This policy does not disable USB at the kernel level; keyboards and mice work
+as before. Unsupported filesystems and non-USB storage are not mounted.
+
+See [USB testing and limitations](usb-testing.md) before deploying publicly.

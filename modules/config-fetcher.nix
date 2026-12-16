@@ -36,7 +36,7 @@ let
 
     # 4. Fetch remote config if kiosk_config URL is set
     if [ -f "$CONFIG_FILE" ]; then
-      REMOTE_URL=$(grep -E "^kiosk_config=" "$CONFIG_FILE" | cut -d'=' -f2- | xargs)
+      REMOTE_URL=$(grep -E "^kiosk_config=" "$CONFIG_FILE" | cut -d'=' -f2- | xargs || true)
       if [ -n "$REMOTE_URL" ]; then
         echo "[kiosk-config] Fetching remote config from $REMOTE_URL"
         if ${pkgs.curl}/bin/curl -sfL "$REMOTE_URL" -o "$CONFIG_FILE.remote" --connect-timeout 10; then
@@ -52,6 +52,8 @@ let
 
     # 5. Restore local auto_install setting
     if [ -n "$LOCAL_AUTO_INSTALL" ]; then
+      # The local file may still be in use; keep exactly one copy of this key.
+      sed -i '/^auto_install=/d' "$CONFIG_FILE"
       echo "auto_install=$LOCAL_AUTO_INSTALL" >> "$CONFIG_FILE"
     fi
 
@@ -75,14 +77,11 @@ let
       fi
     fi
 
-    # 8. Block USB mass storage if configured
-    if [ -f "$CONFIG_FILE" ]; then
-      REMOVABLE=$(grep -E "^removable_devices=" "$CONFIG_FILE" | cut -d'=' -f2- | xargs || echo "yes")
-      if [ "$REMOVABLE" = "no" ]; then
-        echo 'SUBSYSTEM=="block", ATTRS{removable}=="1", ENV{UDISKS_IGNORE}="1"' > /etc/udev/rules.d/99-kiosk-block-usb.rules
-        udevadm control --reload-rules 2>/dev/null || true
-        echo "[kiosk-config] USB mass storage blocked"
-      fi
+    # 8. USB policy is enforced by kiosk-usb-automount after this service.
+    # Remove the obsolete runtime ignore rule on upgrades, if present.
+    if [ -f /etc/udev/rules.d/99-kiosk-block-usb.rules ]; then
+      rm -f /etc/udev/rules.d/99-kiosk-block-usb.rules 2>/dev/null || true
+      udevadm control --reload-rules 2>/dev/null || true
     fi
 
     # 9. Apply Chromium whitelist

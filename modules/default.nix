@@ -7,6 +7,7 @@
     ./display.nix
     ./networking.nix
     ./security.nix
+    ./usb.nix
     ./power.nix
     ./config-fetcher.nix
     ./admin.nix

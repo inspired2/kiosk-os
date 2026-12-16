@@ -21,11 +21,14 @@
     BookmarkBarEnabled = false;
     EditBookmarksEnabled = false;
     ExtensionInstallBlocklist = [ "*" ];
-    IncognitoModeAvailability = 1;
+    # 2 forces Incognito; 1 disables it even when --incognito is requested.
+    IncognitoModeAvailability = 2;
     BrowserSignin = 0;
     SyncDisabled = true;
+    BackgroundModeEnabled = false;
+    TranslateEnabled = false;
     ShowHomeButton = true;
-    HomepageIsNewTabPage = true;
+    HomepageIsNewTabPage = false;
     MaximumTabsPerBrowser = 1;
   };
 

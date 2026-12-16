@@ -71,6 +71,13 @@
       ];
     };
 
+    # Keep the original BIOS/UEFI hybrid ISO and append an editable FAT volume.
+    # makeUsbBootable alone does not create the KIOSK_CFG configuration partition.
+    kioskUsbIso = kioskIso.pkgs.callPackage ./lib/make-usb-iso.nix {
+      iso = kioskIso.config.system.build.isoImage;
+      configFile = ./configs/usb.conf;
+    };
+
     forAllSystems = nixpkgs.lib.genAttrs [
       "x86_64-linux"
       "aarch64-linux"
@@ -84,8 +91,8 @@
     };
 
     packages = forAllSystems (buildSystem: {
-      iso = kioskIso.config.system.build.isoImage;
-      default = kioskIso.config.system.build.isoImage;
+      iso = kioskUsbIso;
+      default = kioskUsbIso;
     });
   };
 }
