@@ -4,6 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches:
+      - main
       - master
       - feature/usb-automount
       - fix/usb-browser-restart-config
@@ -12,7 +13,7 @@ on:
       - feat/configurable-locale
     tags: [ 'v*' ]
   pull_request:
-    branches: [ master ]
+    branches: [ main, master ]
 
 jobs:
   build:
@@ -21,6 +22,30 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v5
+
+      - name: Validate release metadata
+        id: release
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          version="$(cat VERSION)"
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "VERSION must contain a stable MAJOR.MINOR.PATCH version" >&2
+            exit 1
+          fi
+          if [[ "$REF_TYPE" == "tag" && "$REF_NAME" != "v$version" ]]; then
+            echo "Release tag must match v$version from VERSION" >&2
+            exit 1
+          fi
+          notes="docs/releases/v$version.md"
+          test -s "$notes"
+          {
+            printf 'version=%s\n' "$version"
+            printf 'asset_name=kiosk-os-v%s-x86_64.iso\n' "$version"
+            printf 'notes=%s\n' "$notes"
+          } >> "$GITHUB_OUTPUT"
 
       - uses: cachix/install-nix-action@v30
         with:
@@ -34,16 +59,40 @@ jobs:
       - name: Build ISO
         run: nix build .#iso
 
+      - name: Prepare versioned ISO and checksum
+        env:
+          ASSET_NAME: ${{ steps.release.outputs.asset_name }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cp result/iso/kiosk-os.iso "dist/$ASSET_NAME"
+          (
+            cd dist
+            sha256sum "$ASSET_NAME" > SHA256SUMS
+            sha256sum --check SHA256SUMS
+          )
+
       - name: Upload ISO artifact
         uses: actions/upload-artifact@v5
         with:
           name: kiosk-os-iso
-          path: result/iso/kiosk-os.iso
+          path: |
+            dist/${{ steps.release.outputs.asset_name }}
+            dist/SHA256SUMS
+          if-no-files-found: error
           retention-days: 7
 
       - name: Create GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: result/iso/kiosk-os.iso
-          generate_release_notes: true
+          name: kiosk-os v${{ steps.release.outputs.version }}
+          tag_name: ${{ github.ref_name }}
+          body_path: ${{ steps.release.outputs.notes }}
+          files: |
+            dist/${{ steps.release.outputs.asset_name }}
+            dist/SHA256SUMS
+          fail_on_unmatched_files: true
+          draft: false
+          prerelease: false
+          make_latest: 'true'

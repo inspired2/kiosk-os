@@ -4,3 +4,6 @@ result-*
 .envrc
 *.qcow2
 *.iso
+__pycache__/
+*.py[cod]
+dist/

@@ -1,5 +1,8 @@
 { config, lib, pkgs, ... }:
 
+let
+  kioskVersion = lib.removeSuffix "\n" (builtins.readFile ../VERSION);
+in
 {
   imports = [
     ./boot.nix
@@ -13,4 +16,9 @@
     ./admin.nix
     ./installer.nix
   ];
+
+  # Application release identity shared by the live image and installed system.
+  # NixOS system.stateVersion remains the existing compatibility value, 24.11.
+  environment.etc."kiosk/version".text = "${kioskVersion}\n";
+  system.nixos.label = "kiosk-os-${kioskVersion}";
 }

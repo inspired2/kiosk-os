@@ -2,7 +2,11 @@
 
 **Open-source kiosk operating system built on NixOS.**
 
-Turn any x86 PC into a locked-down web kiosk in under 5 minutes. Boot from USB, show a fullscreen browser, manage everything via a simple config file. No setup wizards, no login screens, no bloat.
+**Version 1.0.0** is maintained on `main` and released as the `v1.0.0` tag.
+See the [release notes](docs/releases/v1.0.0.md) and
+[release procedure](docs/releasing.md).
+
+Boot a compatible x86-64 PC from USB into a fullscreen web kiosk, managed through a simple config file.
 
 ## Why?
 
@@ -14,14 +18,13 @@ Existing kiosk solutions like [Porteus Kiosk](https://porteus-kiosk.org/) have m
 - **Remote configuration** — Manage all kiosks from a single config URL
 - **WiFi & Ethernet** — Automatic network setup via config
 - **Domain whitelist** — Restrict browser to approved domains only
-- **Session auto-reset** — Browser resets after configurable idle time
-- **Display power management** — Screen turns off after inactivity, instant wake on touch
-- **USB lockdown** — Block mass storage devices (keyboards/mice still work)
+- **Session reset** — Closing the last browser window opens the homepage with a fresh temporary profile
+- **Russian and English** — Configurable interface locale and Win+Space keyboard switching
+- **Read-only USB uploads** — Automatically mount customer FAT/exFAT/NTFS drives, including UTF-8 filenames
+- **USB upload control** — Enable or disable customer-drive automount while retaining keyboard and mouse support
 - **Custom wallpaper** — Boot splash and background from URL
 - **Silent boot** — No GRUB menu, no kernel messages, just your logo
-- **SSH admin access** — Optional remote management via SSH key
-- **Automatic security updates** — NixOS handles updates declaratively
-- **Fully reproducible** — Same config always builds the exact same image
+- **Pinned builds** — The Nix flake locks the build dependencies; updates require rebuilding the image
 
 ## Tech Stack
 
@@ -37,7 +40,15 @@ Existing kiosk solutions like [Porteus Kiosk](https://porteus-kiosk.org/) have m
 
 ### 1. Download
 
-Grab the latest ISO from the [Releases](../../releases) page.
+Download `kiosk-os-v1.0.0-x86_64.iso` and `SHA256SUMS` from the
+[v1.0.0 release](https://github.com/inspired2/kiosk-os/releases/tag/v1.0.0).
+The release and assets appear after the tag's Build ISO workflow succeeds.
+
+Verify both files in the same directory:
+
+```bash
+sha256sum --check SHA256SUMS
+```
 
 ### 2. Create a config file
 
@@ -53,12 +64,12 @@ See [configs/full.conf](configs/full.conf) for all available options.
 ### 3. Flash to USB
 
 ```bash
-sudo dd if=kiosk-os.iso of=/dev/sdX bs=4M status=progress
+sudo dd if=kiosk-os-v1.0.0-x86_64.iso of=/dev/sdX bs=4M status=progress
 sync
 ```
 
 Use the whole USB device for `/dev/sdX`; this overwrites its contents. Images
-built from this USB variant include a 64 MiB FAT32 partition labeled
+built for version 1 include a 64 MiB FAT32 partition labeled
 `KIOSK_CFG`. Reconnect the drive after flashing and edit `kiosk.conf` at the
 root of that partition, then safely eject. The initial file enables USB file
 uploads and keeps automatic disk installation disabled (`auto_install=no`).
@@ -84,14 +95,13 @@ wifi_password=Secret123
 # Browser
 homepage=https://app.example.com
 whitelist=app.example.com|cdn.example.com
+browser_mode=kiosk
 
 # Security
-disable_navigation_bar=yes
 removable_devices=no
 
-# Power
-session_idle=10
-dpms_idle=60
+# Language
+locale=ru_RU.UTF-8
 ```
 
 Full parameter reference: [docs/configuration.md](docs/configuration.md)
@@ -101,8 +111,9 @@ Full parameter reference: [docs/configuration.md](docs/configuration.md)
 Requires [Nix](https://nixos.org/download.html) with flakes enabled.
 
 ```bash
-git clone https://github.com/lennart-kleymann/kiosk-os.git
+git clone https://github.com/inspired2/kiosk-os.git
 cd kiosk-os
+git switch --detach v1.0.0
 nix build .#iso
 ```
 
@@ -138,7 +149,7 @@ Contributions are welcome! Please read [CONTRIBUTING.md](CONTRIBUTING.md) for co
 
 [AGPL-3.0](LICENSE)
 
-### USB automount (feature branch)
+### USB automount and browser behavior in version 1
 
 Enable `removable_devices=yes` for read-only customer USB mounts. See [USB testing](docs/usb-testing.md) for build, configuration and limitations.
 
