@@ -6,6 +6,10 @@
 See the [release notes](docs/releases/v1.1.0.md) and
 [release procedure](docs/releasing.md).
 
+The `feat/nixos-26.11` development branch prepares the NixOS 26.11 upgrade.
+See the [upgrade and hardware validation guide](docs/nixos-26.11-upgrade.md)
+for its scope, build instructions and verification status. It is not a new release.
+
 Boot a compatible x86-64 PC from USB into a fullscreen web kiosk, managed through a simple config file.
 
 ## Why?

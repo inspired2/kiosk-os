@@ -6,7 +6,8 @@
     loader.timeout = lib.mkForce 0;
 
     consoleLogLevel = 0;
-    initrd.verbose = false;
+    # NixOS 26.11 uses systemd in stage 1; quiet boot is controlled by the
+    # kernel/systemd parameters below instead of the removed initrd.verbose.
     kernelParams = [
       "quiet"
       "splash"

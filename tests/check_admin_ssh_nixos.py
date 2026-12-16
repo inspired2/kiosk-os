@@ -24,6 +24,13 @@ def require(condition, message):
         raise AssertionError(message)
 
 
+def read_unit(text):
+    unit = configparser.ConfigParser(interpolation=None, strict=False)
+    unit.optionxform = str
+    unit.read_string(text)
+    return unit
+
+
 def check_configuration(name, facts):
     def check(condition, message):
         require(condition, f"{name}: {message}")
@@ -41,13 +48,25 @@ def check_configuration(name, facts):
     check("multi-user.target" in facts["wantedBy"], "the gated service must be requested at boot")
 
     # This is NixOS's generated unit text, not the implementation's Nix source.
-    unit = configparser.ConfigParser(interpolation=None, strict=False)
-    unit.optionxform = str
-    unit.read_string(facts["unitText"])
+    unit = read_unit(facts["unitText"])
     for relation in ("Requires", "After"):
         dependencies = shlex.split(unit["Unit"].get(relation, ""))
         check("kiosk-config-fetcher.service" in dependencies,
               f"sshd must have {relation}=kiosk-config-fetcher.service")
+
+    # NixOS 26.11 moved host-key generation out of sshd's startup script.
+    # Its separate oneshot may run while admin_ssh=no; it cannot replace the
+    # listener's configuration condition or supply administrator login keys.
+    check(facts["generateHostKeys"] and bool(facts["hostKeyFiles"]),
+          "missing host keys must be generated for both live and installed systems")
+    check(bool(facts["hostKeygenUnitText"]), "the host-key generation unit must exist")
+    for relation in ("Wants", "After"):
+        dependencies = shlex.split(unit["Unit"].get(relation, ""))
+        check("sshd-keygen.service" in dependencies,
+              f"sshd must have {relation}=sshd-keygen.service")
+    keygen = read_unit(facts["hostKeygenUnitText"])
+    check(keygen["Service"].get("Type") == "oneshot",
+          "host-key generation must be a separate oneshot service")
 
     service = unit["Service"]
     check(shlex.split(service.get("RuntimeDirectory", "")) == ["kiosk-admin-ssh"],
@@ -98,8 +117,10 @@ def check_configuration(name, facts):
         for key, values in expected.items():
             check(effective.get(key) == values,
                   f"effective {key} for {user}: expected {values!r}, got {effective.get(key)!r}")
+        check(set(effective.get("hostkey", [])) == set(facts["hostKeyFiles"]),
+              "the daemon must use the host-key paths configured for generation")
 
-    print(f"{name}: rendered service and native OpenSSH admin-only public-key policy passed")
+    print(f"{name}: host-key ordering, rendered service and native OpenSSH admin-only public-key policy passed")
 
 
 def main(argv=None):

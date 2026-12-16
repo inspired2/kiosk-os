@@ -12,7 +12,7 @@
   fonts = {
     packages = with pkgs; [
       noto-fonts
-      noto-fonts-emoji
+      noto-fonts-color-emoji
     ];
     fontconfig.defaultFonts = {
       sansSerif = [ "Noto Sans" ];

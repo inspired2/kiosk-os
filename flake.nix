@@ -2,7 +2,7 @@
   description = "kiosk-os — Open-source kiosk operating system based on NixOS";
 
   inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/nixos-24.11";
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
   };
 
   outputs = { self, nixpkgs }: let
@@ -20,8 +20,11 @@
       modules = kioskModules ++ [
         "${nixpkgs}/nixos/modules/installer/cd-dvd/iso-image.nix"
         ({ config, lib, pkgs, ... }: {
+          # The raw ISO builder derives its name from image.baseName. Keep
+          # that path stable for the KIOSK_CFG appender and release workflow.
+          image.baseName = lib.mkForce "kiosk-os";
+          image.fileName = "kiosk-os.iso";
           isoImage = {
-            isoName = "kiosk-os.iso";
             volumeID = "KIOSK_OS";
             makeEfiBootable = true;
             makeUsbBootable = true;
@@ -98,6 +101,18 @@
     });
 
     checks.x86_64-linux = {
+      python-regressions = kioskIso.pkgs.runCommand "kiosk-python-regressions" {
+        nativeBuildInputs = [
+          (kioskIso.pkgs.python3.withPackages (packages: [ packages.pillow ]))
+          kioskIso.pkgs.openssh
+        ];
+      } ''
+        # Exercise the scripts with the interpreter and decoder shipped in
+        # the image, rather than the CI runner's unrelated Python version.
+        export PYTHONDONTWRITEBYTECODE=1
+        python3 -m unittest discover -s ${self}/tests -v
+        touch "$out"
+      '';
       usb-automount = import ./lib/kiosk-usb-automount-check.nix {
         pkgs = kioskIso.pkgs;
         configurations = {
@@ -113,6 +128,7 @@
         };
       };
       usb-picker-gtk-guard = usbPicker.guard.tests;
+      usb-picker-gtk-lifecycle = usbPicker.guard.lifecycleTests;
       usb-picker-previews = usbPicker.imagePreview.tests;
       usb-picker-backend = kioskIso.pkgs.runCommand "kiosk-usb-picker-backend-check" {} ''
         export LOCALE_ARCHIVE=${kioskIso.pkgs.glibcLocales}/lib/locale/locale-archive

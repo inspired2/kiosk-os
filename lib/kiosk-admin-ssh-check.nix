@@ -15,6 +15,12 @@ let
     firewallTCPPorts = config.networking.firewall.allowedTCPPorts;
     authorizedKeysInHomedir = config.services.openssh.authorizedKeysInHomedir;
     authorizedKeysFiles = config.services.openssh.authorizedKeysFiles;
+    generateHostKeys = config.services.openssh.generateHostKeys;
+    hostKeyFiles = map (key: key.path) config.services.openssh.hostKeys;
+    hostKeygenUnitText =
+      if builtins.hasAttr "sshd-keygen.service" config.systemd.units
+      then config.systemd.units."sshd-keygen.service".text
+      else "";
     adminIsNormalUser = config.users.users.admin.isNormalUser;
     sshdExecutable = "${config.services.openssh.package}/bin/sshd";
     sshdConfig = config.environment.etc."ssh/sshd_config".source;
@@ -38,5 +44,5 @@ pkgs.runCommand "kiosk-admin-ssh-check" {
 
   mkdir -p "$out"
   cp ${factsFile} "$out/nixos-facts.json"
-  printf 'Runtime SSH key tests and live/disk native OpenSSH policy checks passed.\n' > "$out/result.txt"
+  printf 'Runtime SSH key tests, host-key service ordering and live/disk native OpenSSH policy checks passed.\n' > "$out/result.txt"
 ''

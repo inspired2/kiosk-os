@@ -2,12 +2,12 @@
 
 {
   # Disable virtual consoles and Ctrl+Alt+Del
-  services.logind.extraConfig = ''
-    NAutoVTs=0
-    ReserveVT=0
-    HandleRebootKey=ignore
-    HandleRebootKeySec=0
-  '';
+  services.logind.settings.Login = {
+    NAutoVTs = 0;
+    ReserveVT = 0;
+    HandleRebootKey = "ignore";
+    HandleRebootKeySec = 0;
+  };
 
   # Chromium enterprise policies for browser lockdown
   environment.etc."chromium/policies/managed/kiosk-policy.json".text = builtins.toJSON {

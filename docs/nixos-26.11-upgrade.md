@@ -1,0 +1,200 @@
+# NixOS 26.11 upgrade
+
+The `feat/nixos-26.11` branch upgrades the operating-system dependencies of
+kiosk-os v1.1.0. It starts from commit
+`3ffe71acd155009064a469c5b27df34f50c04841` and keeps the existing kiosk behavior
+and configuration format. The published v1.1.0 release remains the reference
+for rollback and comparison.
+
+`VERSION` stays at `1.1.0` during this work. Historical release notes are
+unchanged. Complete the automated checks and hardware acceptance below before
+merging the upgrade and preparing a separately versioned release; do not
+create or move a release tag for this development build.
+
+## Dependency pin
+
+[flake.lock](../flake.lock) pins the `nixos-26.11` input to Nixpkgs revision
+`1a164748c5d5451df848db85587cb879247d700a`. Builds use that exact revision,
+including in GitHub Actions.
+
+| Component | Upgrade target |
+|---|---|
+| NixOS channel | 26.11 |
+| Chromium | 159.0.8154.58 |
+| GTK3 | 3.24.52 |
+| Cage | 0.3.1 |
+| xdg-desktop-portal | 1.22.1 |
+| Python | 3.14.10 |
+| Pillow | 13.0.0 |
+| PyGObject | 3.58.1 |
+
+Both the live image and installed configuration retain
+`system.stateVersion = "24.11"`. This setting preserves NixOS compatibility
+defaults for system state; it does not select the package release. Updating it
+is not required to use the 26.11 dependencies.
+
+## Configuration and integration changes
+
+These are build-time NixOS migrations. Existing `kiosk.conf` keys retain their
+meaning; no new key is required to opt into the new operating-system version.
+A rebuilt image is required: editing `kiosk.conf` cannot upgrade an existing
+installation's packages.
+
+| Area | Change |
+|---|---|
+| Login/session restrictions | Replace removed `services.logind.extraConfig` with `services.logind.settings.Login`, retaining the existing virtual-console and reboot-key settings. |
+| Early boot | Remove `boot.initrd.verbose`, which is unavailable with the 26.11 systemd initrd. Retain the quiet kernel, systemd and Plymouth settings. |
+| Fonts | Replace the removed `noto-fonts-emoji` package alias with `noto-fonts-color-emoji`. |
+| Wireless configuration | Replace `networking.wireless.userControlled.enable = true` with the current boolean option `networking.wireless.userControlled = true`. |
+| ISO naming | Set `image.baseName` and `image.fileName` so the raw ISO and final USB image still use `kiosk-os.iso`. This keeps the `KIOSK_CFG` appender and artifact workflow connected to the correct file. |
+| SSH startup | Account for the separate, preceding `sshd-keygen.service`. Runtime configuration and public-key validation still gate the SSH listener. |
+| Browser and picker | Rebase the native GTK chooser guard onto GTK3 3.24.52 and review its integration against Chromium 159 and Cage 0.3.1. Retain explicit version checks for future dependency updates. |
+| Continuous integration | Run the complete Python suite with the pinned Python, Pillow and OpenSSH packages, and add a mandatory native dialog lifecycle check before building the image. |
+
+Keep `auto_install=no` for live USB testing. Enable disk installation only when
+deliberately testing the installer on the intended target disk, whose contents
+will be erased. Save the existing `kiosk.conf` separately before reflashing or
+reinstalling.
+
+Local and remote configuration precedence is unchanged. When `kiosk_config`
+downloads a remote file successfully, that file replaces local settings except
+for the local-only `auto_install` value. Include the complete browser, locale,
+USB and SSH settings in the effective file. See the
+[configuration reference](configuration.md) and
+[SSH administration guide](ssh-administration.md).
+
+## USB-only picker and GTK guard
+
+Chromium still has a native file-picker fallback when its portal is
+unavailable. The upgraded build retains the patched GTK3 chooser and loader
+guard so that failure cannot expose the ordinary filesystem picker. The
+restricted USB picker, photo previews and temporary browser profiles continue
+to use the existing implementation.
+
+The new `usb-picker-gtk-lifecycle` check runs actual GTK dialog operations under
+Xvfb. It checks that repeated presentation keeps the native chooser hidden,
+deferred cancellation occurs once, destruction removes a queued cancellation,
+and ordinary GTK dialogs remain usable. This is separate from the existing
+display-free loader/type check. CI treats failure to start or complete this
+check as a build failure. Xvfb is a test dependency; the deployed kiosk still
+uses Cage and Wayland.
+
+The backend and preview checks exercise the target PyGObject/GTK APIs and
+Pillow decoder, including Cyrillic text, raw image buffers, EXIF orientation
+and 16-bit grayscale images. Automated checks supplement the physical kiosk
+tests below; they do not establish that the monitor, USB controller and
+browser work together on the deployed machine.
+
+## Build through GitHub Actions
+
+Neither local Nix nor the GitHub CLI is required for this workflow.
+
+1. After the branch is pushed, open the repository's
+   [Actions page](https://github.com/inspired2/kiosk-os/actions) and select
+   **Build ISO**.
+2. Select **Run workflow**, choose **feat/nixos-26.11**, and start the run.
+   A push to this branch also starts the workflow automatically.
+3. Check that the run belongs to the intended branch and commit. All test
+   steps, including **Check native file dialog stays hidden**, must pass before
+   the ISO build is accepted.
+4. Download the run's **kiosk-os-iso** artifact and extract it. It contains the
+   ISO and `SHA256SUMS`; artifacts are retained for seven days.
+5. In that extracted directory, verify the download:
+
+```bash
+sha256sum --check SHA256SUMS
+```
+
+Because `VERSION` is unchanged during development, the test artifact is named
+`kiosk-os-v1.1.0-x86_64.iso`. Identify it by its Actions run and commit; it is a
+development image with a different dependency pin from the published v1.1.0
+release. Branch builds upload artifacts without publishing a GitHub Release.
+
+Flash the complete image to the complete USB device as described in
+[installation](installation.md), reconnect it and edit `KIOSK_CFG/kiosk.conf`.
+The final Nix build output remains `result/iso/kiosk-os.iso` for maintainers
+building locally.
+
+## Verification status
+
+Record results for the final branch commit before calling the upgrade ready.
+The statuses below distinguish host checks, target-package checks and hardware
+testing; a pending entry is not a pass.
+
+| Check | Current result |
+|---|---|
+| Target native `usb-automount` check | PASS |
+| Target native `admin-ssh` check, including generated live/disk configuration | PASS |
+| Complete host test suite | PASS: 172 tests using the standard discovery command |
+| Target native `python-regressions` with Python 3.14.10, Pillow 13.0.0 and OpenSSH | PASS: all 172 tests, no skips |
+| Target native `usb-picker-backend` | PASS: packaged backend check in English and Russian UTF-8 locales |
+| Target native `usb-picker-gtk-guard` | PASS: patched GTK builds; loader, type and incompatible-library checks pass |
+| Target native `usb-picker-gtk-lifecycle` | Blocked locally: Xvfb cannot create its Unix listening sockets in this environment; mandatory in GitHub Actions |
+| Target native `usb-picker-previews` | PASS: target Pillow decoder and packaged executable checks |
+| Live and installed NixOS evaluation and system closures | PASS: both evaluate and build on 26.11, with the retained 24.11 state compatibility setting |
+| Raw ISO filename | PASS: base name `kiosk-os`, configured and actual builder filename `kiosk-os.iso` |
+| Complete ISO build and configuration-partition checks | Attempted locally; stopped during image generation before exhausting the 20 GiB workspace. Complete image and partition verification remain required in GitHub Actions. |
+| Physical live USB and disk installation | Pending hardware acceptance |
+
+The Python checks cover the picker adapter, USB paths, image decoder, preview
+processes, browser session supervision, automount and SSH configuration. The
+native checks additionally build and exercise the shipped packages. Test
+output and a passing Actions run should accompany the final upgrade review.
+
+The local build completed both system closures and reached the compressed
+filesystem stage of the raw ISO. It did not produce a verified final USB ISO.
+The existing final-image checks for `KIOSK_CFG`, configuration-file contents
+and BIOS/UEFI boot entries remain enabled. The graphical lifecycle check also
+remains mandatory: a local infrastructure failure is not treated as a pass.
+
+## Reviewed upstream sources
+
+- [Pinned NixOS ISO module](https://github.com/NixOS/nixpkgs/blob/1a164748c5d5451df848db85587cb879247d700a/nixos/modules/installer/cd-dvd/iso-image.nix)
+- [Chromium 159 GTK loader](https://chromium.googlesource.com/chromium/src/+/refs/tags/159.0.8154.58/ui/gtk/gtk_compat.cc)
+- [Chromium native GTK picker](https://chromium.googlesource.com/chromium/src/+/refs/tags/159.0.8154.58/ui/gtk/select_file_dialog_linux_gtk.cc)
+- [Chromium Wayland dialog lifetime](https://chromium.googlesource.com/chromium/src/+/refs/tags/159.0.8154.58/ui/gtk/wayland/gtk_ui_platform_wayland.cc)
+- [GTK 3.24.52 chooser implementation](https://github.com/GNOME/gtk/blob/3.24.52/gtk/gtkfilechooserdialog.c)
+- [Cage 0.3.1 compositor source](https://github.com/cage-kiosk/cage/tree/v0.3.1)
+
+## Hardware acceptance before release
+
+Use the candidate built by the passing workflow. Keep the known working
+v1.1.0 image available for comparison. Record the candidate commit, kiosk
+hardware and results, including any failed case.
+
+- [ ] Boot the live USB on the actual kiosk using the deployed firmware mode;
+      confirm display, network, boot flow and the effective `KIOSK_CFG` settings.
+- [ ] Install the candidate onto an intended test disk, remove the installation
+      USB and reboot. Confirm the installed system and its `KIOSK_CFG` work.
+- [ ] On both live and installed systems, connect USB drives with Cyrillic
+      volume labels and Cyrillic file/folder names. Check readable labels and
+      filenames in the picker and successful upload through the website.
+- [ ] Test one drive with multiple supported partitions, including NTFS,
+      exFAT, FAT32 and FAT16. Confirm every eligible partition appears, files
+      remain read-only, and unplug/replug updates the picker without stale
+      selections. See [USB testing](usb-testing.md).
+- [ ] Verify image thumbnails and the larger selected-photo preview, including
+      rotated JPEG and representative PNG/TIFF files. Navigate while previews
+      load and remove a drive during preview generation; the picker must remain
+      responsive without offering Home or the filesystem root.
+- [ ] Select/upload photos on the approved website, then close the last browser
+      window. Confirm the homepage returns with a fresh session and previously
+      selected photos are absent. Repeat the reset and verify the Home button
+      uses the effective configured homepage.
+- [ ] Verify Russian/English interface locale, readable Cyrillic filenames,
+      Win+Space layout switching and the expected initial layout after reset.
+      Confirm translation prompts remain disabled and fullscreen lockdown holds.
+- [ ] Confirm an unavailable or stopped picker service does not reveal the
+      native filesystem chooser. Recovery should restore the restricted picker
+      through the normal supervised session restart.
+- [ ] With at least two valid `admin_ssh_key` entries, authenticate separately
+      with each matching private key on both live and installed systems. Refuse
+      an unconfigured key, password/keyboard-interactive authentication and
+      direct root login. Remove one configured key and reboot: only the
+      remaining administrator key should work.
+- [ ] Set `admin_ssh=no` and reboot; confirm no SSH listener starts. Also check
+      that missing or invalid administrator keys keep the listener disabled.
+      Browser reset and USB uploads must continue to work when SSH is enabled.
+
+After these checks pass, prepare the chosen new application version and its
+release notes using the existing [release procedure](releasing.md).

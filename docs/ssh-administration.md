@@ -92,8 +92,8 @@ exception were missing even when the file said `admin_ssh=yes`.
 
 The repaired module includes the standard NixOS OpenSSH service in both the
 live and installed images. The service requires `kiosk-config-fetcher` to
-finish, then runs `scripts/kiosk-admin-ssh.py` as an `ExecCondition` before host
-key generation and startup. That script validates the effective settings and
+finish, then runs `scripts/kiosk-admin-ssh.py` as an `ExecCondition` before
+starting the listener. That script validates the effective settings and
 public keys and atomically writes a fresh authorized-key file.
 
 The runtime directory and key file are root-owned, with modes `0755` and
@@ -110,10 +110,15 @@ change cannot add the missing service to an older image.
 
 ## Host identity
 
-NixOS generates SSH host keys when the enabled service first starts. Installed
-systems keep those keys under `/etc/ssh` across normal reboots. The live ISO's
-temporary root filesystem does not persist them across reboots, so a live
-kiosk can present a different host fingerprint next time it starts.
+NixOS 26.11 generates missing SSH host keys in a separate
+`sshd-keygen.service` before the listener starts. This boot-time service can
+run even when `admin_ssh=no`. Host keys identify the kiosk; creating them does
+not open the SSH listener or authorize a login. The listener still requires
+the effective configuration and valid administrator public keys.
+
+Installed systems keep host keys under `/etc/ssh` across normal reboots. The
+live ISO's temporary root filesystem does not persist them across reboots,
+so a live kiosk can present a different host fingerprint next time it starts.
 
 If your SSH client reports that the host key has changed, verify that you are
 connecting to the intended kiosk and that it was rebooted as a live system or
@@ -138,8 +143,8 @@ ssh -vv -o IdentitiesOnly=yes -i ~/.ssh/kiosk_admin admin@KIOSK_IP
 From an authorized maintenance console on the kiosk, inspect:
 
 ```bash
-systemctl status sshd --no-pager
-journalctl -b -u kiosk-config-fetcher -u sshd --no-pager
+systemctl status sshd sshd-keygen --no-pager
+journalctl -b -u kiosk-config-fetcher -u sshd-keygen -u sshd --no-pager
 ss -ltn 'sport = :22'
 ```
 
@@ -152,7 +157,9 @@ usually enough to identify a setup problem.
 The native `admin-ssh` Nix check runs public-key parsing and multiple-key tests
 with the packaged `ssh-keygen`. It also checks the actual generated live and
 disk `sshd` configurations using `sshd -G -T`, together with the generated
-systemd service and firewall configuration.
+systemd service and firewall configuration. The check verifies that the
+separate host-key service runs before `sshd` and that the daemon uses the
+configured host-key paths while retaining the administrator-key startup gate.
 
 ```bash
 python3 -m unittest discover -s tests

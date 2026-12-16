@@ -2,8 +2,9 @@
   dbus, glib, xdg-desktop-portal, chromium, cage, writeText, writeShellScriptBin }:
 
 let
-  # The guard follows this version's GTK3 / portal chooser factory. Review that
-  # factory and update the native guard checks before upgrading Chromium.
+  # Chromium 159 tries the portal first, but still falls back to native GTK
+  # when FileChooser version 3 is unavailable. Keep its reviewed GTK3 loader
+  # and Wayland dialog lifetime tied to the native cancellation guard below.
   guard = pkgs.callPackage ./kiosk-gtk-guard.nix {};
   browserPackage = chromium.override { gtk3 = guard.gtk; };
   python = python3.withPackages (packages: [ packages.pygobject3 ]);
@@ -89,9 +90,9 @@ let
       ${browser}/bin/kiosk-guarded-chromium "$@"
   '';
 in
-assert lib.assertMsg (chromium.version == "138.0.7204.49")
+assert lib.assertMsg (chromium.version == "159.0.8154.58")
   "Review the USB-only chooser fallback guard before changing Chromium.";
-assert lib.assertMsg (cage.version == "0.2.0")
+assert lib.assertMsg (cage.version == "0.3.1")
   "Review native GTK chooser cancellation and transient-parent lifetime before changing Cage.";
 {
   inherit backend browser browserPackage session guard busConfig portalConfig imagePreview;

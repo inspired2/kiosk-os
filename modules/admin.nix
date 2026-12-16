@@ -34,7 +34,8 @@ in
     after = [ "kiosk-config-fetcher.service" ];
     serviceConfig = {
       # Exit 1 skips sshd without its Restart=always policy starting a loop.
-      # This runs before NixOS generates host keys and starts the listener.
+      # NixOS 26.11 generates host keys in a separate, preceding service.
+      # This condition still gates runtime authorization and the listener.
       ExecCondition = "${prepareSSH}";
       RuntimeDirectory = "kiosk-admin-ssh";
       RuntimeDirectoryMode = "0755";

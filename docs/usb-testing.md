@@ -2,12 +2,16 @@
 
 ## Build and configuration
 
-Version 1.1 on `main` includes the USB-only picker, image previews and the
-Cyrillic volume-label fix. See the [release notes](releases/v1.1.0.md) for
-the confirmed hardware checks and remaining acceptance tests. The NixOS 24.11
-dependency pin is unchanged.
+The published v1.1.0 release includes the USB-only picker, image previews and
+the Cyrillic volume-label fix, using its original NixOS 24.11 dependency pin.
+See the [release notes](releases/v1.1.0.md) for that release's confirmed hardware
+checks and remaining acceptance tests. The `feat/nixos-26.11` branch upgrades
+the dependencies; see the [upgrade guide](nixos-26.11-upgrade.md) for its pin,
+current verification status and additional hardware acceptance checks.
 
-Build using `nix build .#iso` (Linux x86_64 with Nix and flakes) or push to `main`.
+Build the chosen branch using `nix build .#iso` (Linux x86_64 with Nix and
+flakes), or select that branch in the **Build ISO** workflow on GitHub Actions.
+Pushes to `feat/nixos-26.11` also start the workflow automatically.
 The Build ISO workflow runs the Python and native checks, builds the ISO and
 uploads the image and checksum as the `kiosk-os-iso` workflow artifact.
 Download the artifact from the Actions run, unpack it and flash the ISO to a
@@ -97,20 +101,26 @@ not establish network access to the physical kiosk.
 
 `python3 -m unittest discover -s tests -v` checks the selection policy,
 configuration gating and mount command construction using synthetic devices and
-mocks. This is not a real mount test. For the browser-restart fix, the generated
-NixOS service, policy and launcher were evaluated with the existing 24.11 pin.
-Six launcher subprocess checks covered normal/error browser exit with no,
-local and remote wallpaper; each preserved the exit status and reaped wallpaper.
+mocks. This is not a real mount test.
+
+**Historical v1.1.0 baseline (NixOS 24.11):** the generated browser-restart
+service, policy and launcher were evaluated with that release's pin. Six
+launcher subprocess checks covered normal/error browser exit with no, local
+and remote wallpaper; each preserved the exit status and reaped wallpaper.
 Browser and wallpaper executables were test substitutes, not a real graphical
-session. The image build additionally checks partition labels and sizes,
+session. This history does not verify the upgraded dependency set; current
+26.11 results are recorded in the [upgrade guide](nixos-26.11-upgrade.md).
+
+The image build additionally checks partition labels and sizes,
 configuration-file bytes, and BIOS/UEFI boot entries. Real boot, browser-close
 recovery and file-picker behavior still need the target-system checks above.
 
 The root service uses the kernel filesystem drivers directly, with no UDisks,
 udiskie, polkit changes or desktop packages. A filesystem can still contain
 malformed or hostile data; read-only/noexec flags are not a complete security
-boundary. Keep the kernel and Chromium updated. The existing NixOS 24.11 pin is
-unchanged and is no longer a supported release; upgrade before public deployment.
+boundary. Keep the kernel and Chromium updated. The 24.11 pin belongs to the
+published v1.1.0 baseline; this branch prepares the upgrade to NixOS 26.11.
+Complete the candidate's automated and hardware checks before deploying it.
 Version 1.0 and earlier automount-only branches retain the ordinary Chromium
 file picker, which may allow browsing other readable local paths. Version 1.1
 restricts upload selection as described in [the picker guide](usb-only-picker.md).

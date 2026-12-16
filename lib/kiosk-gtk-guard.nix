@@ -1,12 +1,13 @@
-{ lib, stdenv, gtk3, gtk4, pkg-config, runCommand }:
+{ lib, stdenv, gtk3, gtk4, pkg-config, runCommand, xvfb-run }:
 
 let
   # Review both this patch and Chromium's GTK loader if the pin is upgraded.
-  # This is scoped to the pinned Cage 0.2.0 session, which does not advertise
-  # xdg-foreign exporters. Chromium therefore cannot retain a raw chooser
-  # pointer in an asynchronous parent-handle export after idle cancellation.
-  # A different compositor needs a new review of that upstream lifetime path.
-  gtk = assert lib.assertMsg (gtk3.version == "3.24.43")
+  # Chromium 159 keeps an owned dialog reference during Wayland parent export,
+  # drops destroyed dialogs, and calls gtk_window_present() only after export.
+  # Our deferred cancellation still runs after that call returns. Cage 0.3.1
+  # has no xdg-foreign exporter (foreign-toplevel-management is unrelated).
+  # New Chromium/compositor pins still require review of this lifetime path.
+  gtk = assert lib.assertMsg (gtk3.version == "3.24.52")
     "The kiosk native chooser guard must be reviewed for this GTK3 version";
     gtk3.overrideAttrs (old: {
       pname = "gtk+3-kiosk-file-chooser-guard";
@@ -49,8 +50,8 @@ let
     nativeBuildInputs = [ stdenv.cc pkg-config ];
     buildInputs = [ gtk ];
   } ''
-    # These are loader checks only; they neither initialize GTK nor use a
-    # graphical display. An unguarded GTK must fail before main is reached.
+    # First check the loader without opening a display. An unguarded GTK
+    # must fail before main is reached.
     cat > probe.c <<'EOF'
     #include <stdio.h>
     int main(void) { puts("main reached"); return 0; }
@@ -84,6 +85,25 @@ let
     unset LD_PRELOAD LD_LIBRARY_PATH
     mkdir -p "$out"
     cp *.stdout *.stderr "$out/"
+    install -Dm755 type-check "$out/bin/kiosk-gtk-guard-type-check"
+  '';
+
+  lifecycleTests = runCommand "kiosk-gtk-guard-lifecycle-tests" {
+    nativeBuildInputs = [ xvfb-run ];
+  } ''
+    # Exercise actual GTK windows separately from the display-free loader
+    # check, so a host without Unix sockets can still run the latter. This
+    # display check is mandatory in CI; inability to start Xvfb is a failure.
+    # Xvfb is only a build-time dependency; the kiosk session remains Wayland.
+    mkdir -p "$out"
+    # Preload the guard into the test, not into Xvfb or its helper processes.
+    # Also bound display startup and GTK initialization, outside the C test's
+    # per-callback deadlines. A timeout fails this mandatory check.
+    GDK_BACKEND=x11 GSETTINGS_BACKEND=memory \
+      timeout --signal=TERM --kill-after=5s 60s xvfb-run -a -e /dev/stderr env \
+      LD_PRELOAD=${loader}/lib/libkiosk-gtk-guard.so \
+      LD_LIBRARY_PATH=${lib.makeLibraryPath [ gtk ]} \
+      ${tests}/bin/kiosk-gtk-guard-type-check --lifecycle > "$out/lifecycle.stdout"
   '';
 in
-{ inherit gtk loader tests; }
+{ inherit gtk loader tests lifecycleTests; }

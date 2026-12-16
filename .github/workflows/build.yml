@@ -12,6 +12,7 @@ on:
       - fix/browser-home-translation
       - feat/configurable-locale
       - feat/usb-only-picker
+      - feat/nixos-26.11
     tags: [ 'v*' ]
   pull_request:
     branches: [ main, master ]
@@ -50,12 +51,12 @@ jobs:
 
       - uses: cachix/install-nix-action@v30
         with:
-          nix_path: nixpkgs=channel:nixos-24.11
+          nix_path: nixpkgs=channel:nixos-26.11
           extra_nix_config: |
             experimental-features = nix-command flakes
 
       - name: Test USB automount, USB picker, browser sessions and SSH settings
-        run: python3 -m unittest discover -s tests -v
+        run: nix build --no-link .#checks.x86_64-linux.python-regressions
 
       - name: Check USB volume-label decoding
         run: nix build --no-link .#checks.x86_64-linux.usb-automount
@@ -69,6 +70,9 @@ jobs:
           .#checks.x86_64-linux.usb-picker-backend
           .#checks.x86_64-linux.usb-picker-gtk-guard
           .#checks.x86_64-linux.usb-picker-previews
+
+      - name: Check native file dialog stays hidden
+        run: nix build --no-link .#checks.x86_64-linux.usb-picker-gtk-lifecycle
 
       - name: Build ISO
         run: nix build .#iso

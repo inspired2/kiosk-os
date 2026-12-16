@@ -9,7 +9,7 @@
     wireless = {
       enable = true;
       allowAuxiliaryImperativeNetworks = true;
-      userControlled.enable = true;
+      userControlled = true;
     };
 
     # Firewall: block all inbound by default
