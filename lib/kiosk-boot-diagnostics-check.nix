@@ -151,7 +151,9 @@ pkgs.testers.runNixOSTest {
 
         with subtest("Report survives real FAT unmount and read-only remount"):
             machine.succeed(f"${pkgs.dosfstools}/bin/fsck.fat -n {device}")
-            machine.succeed("mkdir -m 0700 /mnt/kiosk-diagnostics-check")
+            # The minimal VM need not have /mnt; the config fetcher that
+            # normally creates its mountpoint is deliberately still held.
+            machine.succeed("mkdir -p -m 0700 /mnt/kiosk-diagnostics-check")
             machine.succeed(
                 f"${pkgs.util-linux.mount}/bin/mount -t vfat "
                 f"-o ro,nosuid,nodev,noexec,uid=0,gid=0,umask=077 -- {device} "
