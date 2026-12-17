@@ -147,14 +147,15 @@ testing; a pending entry is not a pass.
 |---|---|
 | Target native `usb-automount` check | PASS |
 | Target native `admin-ssh` check, including generated live/disk configuration | PASS |
-| Target native `python-regressions` with Python 3.14.10, Pillow 13.0.0 and OpenSSH | PASS: all 193 tests, no skips, including offline diagnostics and bounded startup downloads |
+| Target native `python-regressions` with Python 3.14.10, Pillow 13.0.0 and OpenSSH | PASS: all 196 tests, no skips, including offline diagnostics, visible failure phases and bounded startup downloads |
 | Target native `usb-picker-backend` | PASS: packaged backend check in English and Russian UTF-8 locales |
 | Target native `usb-picker-gtk-guard` | PASS: patched GTK builds; loader, type and incompatible-library checks pass |
 | Target native `usb-picker-gtk-lifecycle` | Blocked locally: Xvfb cannot create its Unix listening sockets in this environment; mandatory in GitHub Actions |
 | Target native `usb-picker-session-startup` | Blocked locally at Cage's display-socket creation; must pass in GitHub Actions |
+| `boot-diagnostics-vm` with a real FAT32 USB volume | Evaluation, VM driver build, script type/lint checks and FAT32 fixture creation/readback pass. VM execution is blocked locally because `/dev/kvm` is unavailable; mandatory in GitHub Actions before building either ISO variant. |
 | Packaged portal discovery and policy | PASS: both files are in the dedicated directory, the production launcher selects it, and `default=none` / `FileChooser=kiosk` are retained |
 | Target native `usb-picker-previews` | PASS: target Pillow decoder and packaged executable checks |
-| Live and installed NixOS evaluation and system closures | PASS: both evaluate and build on 26.11, with the retained 24.11 state compatibility setting |
+| Live, installed and diagnostic NixOS evaluation and system closures | PASS: all three evaluate and build on 26.11, with the retained 24.11 state compatibility setting |
 | Raw ISO filename | PASS: base name `kiosk-os`, configured and actual builder filename `kiosk-os.iso` |
 | Complete ISO build and configuration-partition checks | Attempted locally; stopped during image generation before exhausting the 20 GiB workspace. Complete image and partition verification remain required in GitHub Actions. |
 | Physical live USB and disk installation | Pending hardware acceptance |
@@ -188,6 +189,10 @@ readiness check does not exercise the real GPU, boot-splash handoff or Chromium
 rendering. Use the local-only `boot_diagnostics=yes` option described in
 [Boot diagnostics](boot-diagnostics.md) when SSH is unavailable. It saves an
 early checkpoint and later bounded reports to the configuration partition.
+If the correct local setting and image are confirmed but no report appears,
+use the separate `diagnostic/nixos-26.11` branch and its
+`kiosk-os-iso-diagnostics` artifact. This variant shows boot messages and the
+collector's progress; it does not establish or fix the cause of the black screen.
 
 Remote configuration and wallpaper downloads now have 10-second connection
 and 30-second total timeouts. This prevents a connected but stalled server

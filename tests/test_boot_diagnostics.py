@@ -1,4 +1,6 @@
 import importlib.util
+import errno
+import io
 import os
 from pathlib import Path
 import stat
@@ -122,7 +124,8 @@ class FakeVolume:
             if self.rw_fails and options.startswith("rw,"):
                 return 1, "not writable"
             self.entries = [(str(self.collector.mountpoint), "8:3", "vfat")]
-            (self.collector.mountpoint / "kiosk.conf").write_bytes(self.config)
+            if self.config is not None:
+                (self.collector.mountpoint / "kiosk.conf").write_bytes(self.config)
         elif name == "umount":
             if self.unmount_fails:
                 return 1, "busy"
@@ -145,6 +148,8 @@ class PreparationAndCaptureTests(unittest.TestCase):
         self.addCleanup(self.temporary.cleanup)
         self.base = Path(self.temporary.name)
         self.volume = FakeVolume(self.base)
+        self.messages = io.StringIO()
+        self.enterContext(mock.patch.object(diagnostics.sys, "stderr", self.messages))
 
     def test_missing_device_never_mounts_and_clears_stale_optin(self):
         state = self.volume.collector.state
@@ -156,9 +161,13 @@ class PreparationAndCaptureTests(unittest.TestCase):
         self.assertEqual(self.volume.tool_names(), ["udevadm"])
         self.assertFalse((state / "enabled").exists())
         self.assertFalse((state / "local-config").exists())
+        output = self.messages.getvalue()
+        self.assertIn("prepare: Main-system checkpoint", output)
+        self.assertIn("device-missing: KIOSK_CFG device not found", output)
+        self.assertNotIn("old secret", output)
 
     def test_disabled_setting_only_mounts_readonly_then_unmounts(self):
-        self.volume.config = b"boot_diagnostics=no\n"
+        self.volume.config = b"boot_diagnostics=no\npassword=disabled-secret\n"
         self.assertFalse(self.volume.prepare())
         self.assertEqual(self.volume.tool_names(), ["udevadm", "mount", "umount"])
         mount = self.volume.commands[1][0]
@@ -167,6 +176,17 @@ class PreparationAndCaptureTests(unittest.TestCase):
         self.assertEqual(self.volume.entries, [])
         self.assertFalse((self.volume.collector.state / "enabled").exists())
         self.assertFalse((self.volume.collector.mountpoint / "KIOSK_DIAGNOSTICS").exists())
+        output = self.messages.getvalue()
+        self.assertIn("disabled: Local boot diagnostics are disabled", output)
+        self.assertIn("cleanup: Owned diagnostic mount released", output)
+        self.assertNotIn("disabled-secret", output)
+
+    def test_missing_local_config_is_visible_and_unmounted(self):
+        self.volume.config = None
+        self.assertFalse(self.volume.prepare())
+        self.assertIn("config-missing: Local kiosk.conf not found", self.messages.getvalue())
+        self.assertEqual(self.volume.entries, [])
+        self.assertFalse((self.volume.collector.state / "enabled").exists())
 
     def test_optin_snapshots_exact_config_and_replaces_previous_report(self):
         self.volume.config = b"\xef\xbb\xbfboot_diagnostics=yes\r\npassword=do-not-log'\r\n"
@@ -181,6 +201,10 @@ class PreparationAndCaptureTests(unittest.TestCase):
         self.assertIn("stage=prepared", checkpoint)
         self.assertIn("test-revision", checkpoint)
         self.assertNotIn("do-not-log", checkpoint)
+        output = self.messages.getvalue()
+        for phase in ("mount-ro:", "snapshot-ready:", "mount-rw:", "first-report-written:"):
+            self.assertIn(phase, output)
+        self.assertNotIn("do-not-log", output)
         report_file.write_text("previous boot should disappear")
         self.volume.collector.cleanup()
         self.assertTrue(self.volume.prepare())
@@ -195,6 +219,43 @@ class PreparationAndCaptureTests(unittest.TestCase):
         self.assertFalse((state / "local-config").exists())
         self.assertFalse((state / "mount-state").exists())
         self.assertEqual(self.volume.entries, [])
+
+    def test_first_report_failure_keeps_phase_and_hides_exception_details(self):
+        atomic_write = diagnostics.atomic_write
+
+        def fail_report(directory, name, data):
+            if name == "boot.txt":
+                raise PermissionError(errno.EACCES, "password=private-secret", "/customer/private-photo")
+            return atomic_write(directory, name, data)
+
+        with mock.patch.object(diagnostics, "atomic_write", side_effect=fail_report):
+            with self.assertRaises(PermissionError) as failure:
+                self.volume.prepare()
+        self.volume.collector.failure(failure.exception)
+        output = self.messages.getvalue()
+        self.assertIn("write-report: Capture unavailable: PermissionError (errno=13)", output)
+        self.assertNotIn("private-secret", output)
+        self.assertNotIn("private-photo", output)
+        self.assertNotIn("first-report-written:", output)
+        self.assertEqual(self.volume.entries, [])
+        self.assertFalse((self.volume.collector.state / "enabled").exists())
+
+    def test_mount_helper_failure_output_is_redacted_bounded_and_excludes_argv(self):
+        payload = ("https://private.invalid/?token=secret\nssh-ed25519 AAAAC3PRIVATE admin\n"
+                   + "я" * 2000 + "PRIVATE_TAIL")
+        self.volume.collector.runner = mock.Mock(return_value=(32, payload))
+        for tool in ("mount", "umount", "udevadm"):
+            with self.subTest(tool=tool):
+                self.messages.seek(0)
+                self.messages.truncate(0)
+                self.volume.collector.command(tool, "argument-not-for-logging")
+                output = self.messages.getvalue()
+                self.assertIn(f"{tool} exited 32", output)
+                for secret in ("private.invalid", "AAAAC3PRIVATE", "admin", "PRIVATE_TAIL",
+                               "argument-not-for-logging", "/tools/"):
+                    self.assertNotIn(secret, output)
+                detail = output.split("bounded output follows:\n", 1)[1].rstrip("\n")
+                self.assertLessEqual(len(detail.encode("utf-8")), 1024)
 
     def test_existing_unrelated_mount_is_not_changed(self):
         self.volume.entries = [("/other/mount", "8:3", "vfat")]
@@ -218,6 +279,7 @@ class PreparationAndCaptureTests(unittest.TestCase):
         self.assertTrue((state / "enabled").exists())
         self.assertEqual((state / "local-config").read_bytes(), self.volume.config)
         self.assertFalse((state / "mount-state").exists())
+        self.assertIn("complete: Boot diagnostic collection complete", self.messages.getvalue())
         self.volume.collector.cleanup()  # ExecStopPost is harmless after collect.
         graphics_queries = [(command, options) for command, options in self.volume.commands
                             if any(arg.startswith("--grep=") for arg in command)]

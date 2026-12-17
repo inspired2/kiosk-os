@@ -8,11 +8,14 @@
   outputs = { self, nixpkgs }: let
     targetSystem = "x86_64-linux";
 
+    buildIdentity = variant: builtins.toJSON {
+      projectRevision = self.rev or (self.dirtyRev or "unknown");
+      nixpkgsRevision = nixpkgs.rev or "unknown";
+      imageVariant = variant;
+    };
+
     imageIdentity = { ... }: {
-      environment.etc."kiosk/build-identity".text = builtins.toJSON {
-        projectRevision = self.rev or (self.dirtyRev or "unknown");
-        nixpkgsRevision = nixpkgs.rev or "unknown";
-      };
+      environment.etc."kiosk/build-identity".text = buildIdentity "standard";
     };
 
     # Shared kiosk modules (used by both ISO and disk)
@@ -90,6 +93,44 @@
       configFile = ./configs/usb.conf;
     };
 
+    # A separately selected image makes failures before the stage-2 collector
+    # visible. Derive parameters from the standard image to avoid recursive
+    # definitions and retain its root/filesystem and security parameters.
+    kioskDiagnosticIso = kioskIso.extendModules {
+      modules = [ ({ lib, ... }: {
+        boot.plymouth.enable = lib.mkForce false;
+        boot.consoleLogLevel = lib.mkForce 7;
+        # modules/boot.nix uses mkForce 0 (priority 50) for the standard image.
+        boot.loader.timeout = lib.mkOverride 40 5;
+        boot.kernelParams = lib.mkForce ((lib.filter (parameter:
+          !(builtins.elem parameter [
+            "quiet" "splash" "loglevel=0" "rd.systemd.show_status=false"
+            "rd.udev.log_level=3" "udev.log_priority=3" "vt.global_cursor_default=0"
+          ])
+        ) kioskIso.config.boot.kernelParams) ++ [
+          "loglevel=7"
+          "systemd.show_status=true"
+          "rd.systemd.show_status=true"
+          "vt.global_cursor_default=1"
+        ]);
+        environment.etc."kiosk/build-identity".text =
+          lib.mkForce (buildIdentity "diagnostic");
+        # Only the collector's bounded, sanitized progress is mirrored here.
+        systemd.services.kiosk-boot-diagnostics.serviceConfig = {
+          StandardOutput = "journal+console";
+          StandardError = "journal+console";
+        };
+      }) ];
+    };
+
+    diagnosticUsbConfig = kioskIso.pkgs.writeText "kiosk-diagnostic.conf"
+      (builtins.readFile ./configs/usb.conf + "\n# Offline boot report\nboot_diagnostics=yes\n");
+
+    kioskDiagnosticUsbIso = kioskIso.pkgs.callPackage ./lib/make-usb-iso.nix {
+      iso = kioskDiagnosticIso.config.system.build.isoImage;
+      configFile = diagnosticUsbConfig;
+    };
+
     usbPicker = kioskIso.pkgs.callPackage ./lib/kiosk-usb-picker.nix {};
 
     forAllSystems = nixpkgs.lib.genAttrs [
@@ -102,10 +143,12 @@
     nixosConfigurations = {
       kiosk = kioskIso;
       kiosk-disk = kioskDisk;
+      kiosk-diagnostic = kioskDiagnosticIso;
     };
 
     packages = forAllSystems (buildSystem: {
       iso = kioskUsbIso;
+      iso-diagnostics = kioskDiagnosticUsbIso;
       default = kioskUsbIso;
     });
 
@@ -135,6 +178,9 @@
           live = kioskIso.config;
           disk = kioskDisk.config;
         };
+      };
+      boot-diagnostics-vm = import ./lib/kiosk-boot-diagnostics-check.nix {
+        pkgs = kioskIso.pkgs;
       };
       usb-picker-gtk-guard = usbPicker.guard.tests;
       usb-picker-gtk-lifecycle = usbPicker.guard.lifecycleTests;

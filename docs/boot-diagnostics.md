@@ -53,6 +53,59 @@ can also mean that the opt-in was not in the local file, the new image was not
 used, or the configuration volume could not be found or written. Absence of a
 file alone does not establish a graphics-driver failure.
 
+## Visible boot when no report is created
+
+Use the separately selected diagnostic image when the correct local setting
+is present but no report appears. It disables the boot splash, shows kernel
+and systemd startup status, and mirrors the collector's bounded progress and
+sanitized errors to the console. It uses the same kernel and kiosk modules as
+the standard image. The report's build identity includes `imageVariant`.
+
+The `diagnostic/nixos-26.11` branch selects this image in **Build ISO**. Other
+branches and release tags select the standard image. The diagnostic artifact
+is named `kiosk-os-iso-diagnostics`, and its ISO filename ends in
+`-diagnostics.iso`. Locally, the equivalent build command is:
+
+```bash
+nix build .#iso-diagnostics
+```
+
+The supplied diagnostic `KIOSK_CFG/kiosk.conf` already enables collection and
+sets `auto_install=no`. If replacing it with your own configuration, retain
+`boot_diagnostics=yes` in that local file.
+
+After booting, allow about three minutes for collection. If `boot.txt` is still
+absent, photograph the last visible boot messages or record the boot from the
+start. Look for messages beginning `[kiosk-diagnostics]`, such as
+`prepare`, `device-missing`, `mount-ro`, `mount-rw`, `write-report`, or
+`first-report-written`. The phase and error distinguish failure to reach the
+collector from discovery, mounting and writing failures. If the screen goes
+black before these messages, a recording can preserve the preceding output.
+
+This diagnostic image is for investigation; a successful boot with the splash
+disabled is evidence to compare with the standard image, not hardware acceptance
+of the standard image.
+
+## Real FAT-volume integration check
+
+`boot-diagnostics-vm` boots the production diagnostics and configuration-loader
+services in a NixOS VM with a preseeded FAT32 `KIOSK_CFG` volume attached as USB
+storage. It verifies the first report, the complete 0/30/90-second capture,
+unmounting, reading the report back through a fresh FAT mount, and loading the
+preserved local configuration after deliberately delayed network readiness.
+It uses the actual collector and mount tools; the existing Python unit tests
+remain a separate layer of checks.
+
+```bash
+nix build --no-link -L .#checks.x86_64-linux.boot-diagnostics-vm
+```
+
+The workflow requires this check before producing an ISO. Running the VM needs
+KVM and the NixOS test facilities; failure or an unavailable test environment is
+not treated as a pass. A passing VM check establishes collector behavior in the
+guest, while the actual laptop's early boot and display hardware still need the
+physical diagnostic boot.
+
 ## Configuration-volume handling
 
 Preparation reads the FAT configuration partition read-only. When opted in,

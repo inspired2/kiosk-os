@@ -217,10 +217,25 @@ class Diagnostics:
         self.runner = runner
         self.mount_reader = mount_reader
         self.stop = threading.Event()
+        self.phase = "initializing"
+
+    def progress(self, phase, message):
+        self.phase = phase
+        print(f"[kiosk-diagnostics] {phase}: {message}", file=sys.stderr, flush=True)
+
+    def failure(self, error):
+        detail = (str(error) if isinstance(error, DiagnosticError) else
+                  f"{type(error).__name__} (errno={error.errno})" if isinstance(error, OSError) else
+                  type(error).__name__)
+        self.progress(self.phase, f"Capture unavailable: {detail}; normal boot can continue.")
 
     def command(self, tool, *arguments, timeout=4.0, limit=32768, cleanup=False):
-        return self.runner([getattr(self.args, tool), *map(str, arguments)],
-                           timeout=timeout, limit=limit, stop=None if cleanup else self.stop)
+        code, output = self.runner([getattr(self.args, tool), *map(str, arguments)],
+                                   timeout=timeout, limit=limit, stop=None if cleanup else self.stop)
+        if code != 0 and tool in {"mount", "umount", "udevadm"}:
+            detail = redact(output).encode("utf-8", errors="replace")[:1024].decode("utf-8", errors="ignore")
+            self.progress(self.phase, f"{tool} exited {code}; bounded output follows:\n{detail}")
+        return code, output
 
     def remove_state(self, name):
         if name not in STATE_FILES:
@@ -253,6 +268,8 @@ class Diagnostics:
             str(self.mountpoint), number, "vfat")
 
     def mount(self, device_number, writable):
+        self.progress("mount-rw" if writable else "mount-ro",
+                      "Opening KIOSK_CFG read-write." if writable else "Opening KIOSK_CFG read-only.")
         if self.mounted():
             raise DiagnosticError("Diagnostic mountpoint is already in use")
         # Record intent before mount, so a partially successful helper can be cleaned up.
@@ -264,6 +281,7 @@ class Diagnostics:
             raise DiagnosticError("Configuration volume could not be mounted")
 
     def cleanup(self):
+        self.progress("cleanup", "Checking for an owned diagnostic mount to release.")
         try:
             fd = private_directory(self.state)
             os.close(fd)
@@ -280,6 +298,7 @@ class Diagnostics:
                                     timeout=3.0, limit=8192, cleanup=True)
         if self.mounted() is None:
             self.remove_state("mount-state")
+            self.progress("cleanup", "Owned diagnostic mount released.")
             return True
         # Retain ownership state for ExecStopPost to retry; never force/lazily unmount.
         return False
@@ -300,6 +319,7 @@ class Diagnostics:
                           f"build_identity={metadata(self.args.build_id_file)}\n")
 
     def write_report(self, report):
+        self.progress("write-report", "Writing the bounded diagnostic report.")
         if not self.owned_mount():
             raise DiagnosticError("Report volume is not the owned diagnostic mount")
         directory = self.mountpoint / "KIOSK_DIAGNOSTICS"
@@ -308,18 +328,22 @@ class Diagnostics:
         atomic_write(directory, "boot.txt", report)
 
     def prepare(self):
+        self.progress("prepare", "Main-system checkpoint reached; preparing optional boot diagnostics.")
         fd = private_directory(self.state, create=True)
         os.close(fd)
         for name in ("enabled", "local-config"):
             self.remove_state(name)
         if not self.cleanup():
             raise DiagnosticError("Previous diagnostic mount is still busy")
+        self.progress("device-discovery", "Waiting briefly for local device discovery.")
         self.command("udevadm", "settle", "--timeout=4", timeout=4.0, limit=8192)
         try:
             device = os.stat(self.args.device)
         except FileNotFoundError:
+            self.progress("device-missing", "KIOSK_CFG device not found; capture disabled.")
             return False
         if not stat.S_ISBLK(device.st_mode):
+            self.progress("device-invalid", "KIOSK_CFG does not resolve to a block device; capture disabled.")
             return False
         number = f"{os.major(device.st_rdev)}:{os.minor(device.st_rdev)}"
         if any(entry[1] == number for entry in self.mount_reader()):
@@ -329,25 +353,34 @@ class Diagnostics:
         success = False
         try:
             self.mount(number, False)
+            self.progress("read-config", "Reading the local kiosk.conf opt-in.")
             try:
                 config = read_file(self.mountpoint / "kiosk.conf", MAX_CONFIG, nofollow=True)
             except FileNotFoundError:
+                self.progress("config-missing", "Local kiosk.conf not found; capture disabled.")
                 return False
             if not opted_in(config):
+                self.progress("disabled", "Local boot diagnostics are disabled.")
                 return False
+            self.phase = "save-config-snapshot"
             atomic_write(self.state, "local-config", config)
+            self.progress("snapshot-ready", "Private local configuration snapshot is ready.")
             if not self.cleanup():
                 raise DiagnosticError("Read-only configuration mount is still busy")
             self.mount(number, True)
             self.write_report(self.checkpoint())
+            self.progress("first-report-written", "Initial boot report written to KIOSK_CFG.")
+            self.phase = "enable-capture"
             atomic_write(self.state, "enabled", b"yes\n")
             success = True
             return True
         finally:
             if not success:
+                failed_phase = self.phase
                 self.remove_state("enabled")
                 self.remove_state("local-config")
                 self.cleanup()
+                self.phase = failed_phase
 
     def graphics(self):
         lines = []
@@ -392,6 +425,7 @@ class Diagnostics:
             yield f"\n--- DRM devices/connectors ---\n{text}\n"
 
     def collect(self, intervals=(0, 30, 90)):
+        self.phase = "collect"
         try:
             try:
                 fd = private_directory(self.state)
@@ -404,6 +438,7 @@ class Diagnostics:
                 return
             if not enabled or not self.owned_mount():
                 return
+            self.progress("collect", "Collecting bounded boot snapshots.")
             report = self.checkpoint()
             started = time.monotonic()
             for elapsed in intervals:
@@ -415,8 +450,12 @@ class Diagnostics:
                 self.write_report(report)
             report = add_report(report, "\nCapture stopped.\n" if self.stop.is_set() else "\nCapture complete.\n")
             self.write_report(report)
+            self.progress("complete", "Boot diagnostic collection stopped." if self.stop.is_set()
+                          else "Boot diagnostic collection complete.")
         finally:
+            failed_phase = self.phase
             self.cleanup()
+            self.phase = failed_phase
 
 
 def parser():
@@ -449,13 +488,13 @@ def main(argv=None):
         signal.signal(signum, lambda unused_signum, unused_frame: diagnostics.stop.set())
     try:
         getattr(diagnostics, arguments.mode)()
-    except (OSError, ValueError, DiagnosticError):
+    except (OSError, ValueError, DiagnosticError) as error:
         # Diagnostics are best-effort and must not become a boot dependency failure.
-        print("[kiosk-diagnostics] Capture unavailable; normal boot can continue.", file=sys.stderr)
+        diagnostics.failure(error)
         try:
             diagnostics.cleanup()
-        except (OSError, ValueError, DiagnosticError):
-            print("[kiosk-diagnostics] Owned mount cleanup could not finish.", file=sys.stderr)
+        except (OSError, ValueError, DiagnosticError) as cleanup_error:
+            diagnostics.failure(cleanup_error)
     return 0
 
 
