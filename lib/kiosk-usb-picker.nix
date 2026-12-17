@@ -86,7 +86,10 @@ let
     export GSETTINGS_BACKEND=memory
     # Helpers inherit the effective UTF-8 locale and the live Cage display.
     # The bus is disposable too; it ends when the supervisor exits.
-    exec ${dbus}/bin/dbus-run-session --config-file=${busConfig} -- \
+    # dbus-run-session otherwise searches PATH for the daemon, even when the
+    # runner itself was launched by its absolute store path.
+    exec ${dbus}/bin/dbus-run-session \
+      --dbus-daemon=${dbus}/bin/dbus-daemon --config-file=${busConfig} -- \
       ${python3}/bin/python3 ${../scripts/kiosk-picker-session.py} \
       --backend ${backend}/bin/kiosk-usb-picker-portal \
       --frontend ${xdg-desktop-portal}/libexec/xdg-desktop-portal \
