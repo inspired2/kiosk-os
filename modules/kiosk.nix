@@ -4,6 +4,7 @@ let
   usbPicker = pkgs.callPackage ../lib/kiosk-usb-picker.nix {};
   kioskStartScript = pkgs.writeShellScript "kiosk-start" ''
     set -euo pipefail
+    echo "[kiosk] Launcher started"
 
     CONFIG_FILE="/etc/kiosk/config"
     HOMEPAGE="https://example.com"
@@ -72,6 +73,7 @@ let
         esac
       done < "$CONFIG_FILE"
     fi
+    echo "[kiosk] Configuration parsed"
 
     # Chromium on Linux and the native file chooser use the process locale.
     case "$KIOSK_LOCALE" in
@@ -93,10 +95,16 @@ let
 
     # Wallpaper
     if [ -n "$WALLPAPER" ]; then
-      ${pkgs.curl}/bin/curl -sL "$WALLPAPER" -o /tmp/wallpaper.jpg 2>/dev/null || true
-      if [ -f /tmp/wallpaper.jpg ]; then
-        ${pkgs.swaybg}/bin/swaybg -i /tmp/wallpaper.jpg -m fill &
-        WALLPAPER_PID=$!
+      echo "[kiosk] Downloading wallpaper"
+      if ${pkgs.curl}/bin/curl -sfL "$WALLPAPER" -o "$SESSION_DIR/wallpaper.jpg" \
+        --connect-timeout 10 --max-time 30 2>/dev/null; then
+        if [ -f "$SESSION_DIR/wallpaper.jpg" ]; then
+          ${pkgs.swaybg}/bin/swaybg -i "$SESSION_DIR/wallpaper.jpg" -m fill &
+          WALLPAPER_PID=$!
+        fi
+      else
+        ${pkgs.coreutils}/bin/rm -f -- "$SESSION_DIR/wallpaper.jpg"
+        echo "[kiosk] Wallpaper download failed; continuing without wallpaper" >&2
       fi
     elif [ -f /etc/kiosk/wallpaper-default.jpg ]; then
       ${pkgs.swaybg}/bin/swaybg -i /etc/kiosk/wallpaper-default.jpg -m fill &
@@ -112,6 +120,7 @@ let
 
     # Keep the shell so the EXIT trap removes the profile and reaps wallpaper.
     # The portal and browser share a private, supervised session bus.
+    echo "[kiosk] Starting USB picker and browser"
     ${usbPicker.session}/bin/kiosk-picker-session \
       $MODE_FLAGS \
       --user-data-dir="$SESSION_DIR/profile" \

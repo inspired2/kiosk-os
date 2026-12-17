@@ -158,6 +158,7 @@ The config partition (`KIOSK_CFG`) on the internal disk is a separate FAT32 part
 | `admin_ssh` | `yes`, `no` | `no` | Start SSH on TCP 22 when explicitly enabled with valid public keys |
 | `admin_ssh_key` | SSH public key | — | Public key for the `admin` account; repeat this setting for multiple administrators |
 | `admin_ssh_port` | `22` | `22` | Custom ports are not implemented; a non-22 value prevents SSH startup |
+| `boot_diagnostics` | `yes`, `no` | `no` | Local `KIOSK_CFG/kiosk.conf` only: save bounded boot reports to `KIOSK_DIAGNOSTICS/boot.txt` without SSH |
 
 For example, use one complete public key per line:
 
@@ -179,6 +180,9 @@ matching private key on your PC. Password and root SSH logins are disabled.
 See [SSH administration](ssh-administration.md) for setup, multiple-key
 management and connection troubleshooting. Older images without this fix must
 be rebuilt; editing their `kiosk.conf` alone cannot add the missing service.
+
+For a black screen when SSH is unavailable, see [Boot diagnostics](boot-diagnostics.md).
+The diagnostic opt-in is local-only, even when `kiosk_config` fetches remote settings.
 
 ## USB uploads
 

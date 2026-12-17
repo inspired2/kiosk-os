@@ -45,6 +45,7 @@ class BrowserSession(unittest.TestCase):
         self.config = self.base / "kiosk.conf"
         self.homepage_override = self.base / "kiosk-homepage-override"
         self.wallpaper_pid = self.base / "wallpaper.pid"
+        self.curl_report = self.base / "curl.json"
         self.default_wallpaper = self.base / "default.jpg"
         self.run_number = 0
 
@@ -62,7 +63,7 @@ def argument(name):
                 if value.startswith(name + "="))
 
 pid_file = Path(os.environ["TEST_WALLPAPER_PID"])
-if os.environ["TEST_WALLPAPER"] != "none":
+if os.environ["TEST_EXPECT_WALLPAPER"] == "1":
     deadline = time.monotonic() + 3
     while not pid_file.exists():
         if time.monotonic() > deadline:
@@ -91,6 +92,7 @@ report = {
                ("LANG", "LC_ALL", "LC_MESSAGES", "LANGUAGE")},
     "keyboard": {key: os.environ.get(key) for key in
                  ("XKB_DEFAULT_LAYOUT", "XKB_DEFAULT_OPTIONS")},
+    "wallpaper_download_present": (profile.parent / "wallpaper.jpg").exists(),
 }
 profile.mkdir(parents=True, exist_ok=True)
 cache.mkdir(parents=True, exist_ok=True)
@@ -114,9 +116,15 @@ while True:
     time.sleep(0.1)
 ''')
         self.curl = self.make_executable("curl", r'''
+import json
+import os
 from pathlib import Path
 import sys
-Path(sys.argv[sys.argv.index("-o") + 1]).write_bytes(b"test wallpaper")
+Path(os.environ["TEST_CURL_REPORT"]).write_text(json.dumps(sys.argv[1:]))
+status = int(os.environ.get("TEST_CURL_EXIT", "0"))
+Path(sys.argv[sys.argv.index("-o") + 1]).write_bytes(
+    b"partial wallpaper" if status else b"test wallpaper")
+raise SystemExit(status)
 ''')
 
         source = (ROOT / "modules/kiosk.nix").read_text()
@@ -127,7 +135,6 @@ Path(sys.argv[sys.argv.index("-o") + 1]).write_bytes(b"test wallpaper")
             'CONFIG_FILE="/etc/kiosk/config"': f'CONFIG_FILE="{self.config}"',
             "/tmp/kiosk-homepage-override": str(self.homepage_override),
             "/etc/kiosk/wallpaper-default.jpg": str(self.default_wallpaper),
-            "/tmp/wallpaper.jpg": str(self.base / "remote-wallpaper.jpg"),
             # The runner has its own lifecycle tests. Here the fake browser
             # observes the launcher arguments and disposable profile directly.
             "${usbPicker.session}/bin/kiosk-picker-session": str(self.browser),
@@ -152,7 +159,7 @@ Path(sys.argv[sys.argv.index("-o") + 1]).write_bytes(b"test wallpaper")
 
     def run_launcher(self, wallpaper="none", exit_code=0, crash=False,
                      runtime=True, config_text=DEFAULT_CONFIG_TEXT,
-                     homepage_override=None, inherited_env=None):
+                     homepage_override=None, inherited_env=None, curl_exit=0):
         self.run_number += 1
         report_path = self.base / f"report-{self.run_number}.json"
         if config_text is None:
@@ -172,6 +179,7 @@ Path(sys.argv[sys.argv.index("-o") + 1]).write_bytes(b"test wallpaper")
         else:
             self.default_wallpaper.unlink(missing_ok=True)
         self.wallpaper_pid.unlink(missing_ok=True)
+        self.curl_report.unlink(missing_ok=True)
         env = os.environ | {
             "HOME": str(self.home),
             "XDG_CONFIG_HOME": str(self.home / ".config"),
@@ -180,7 +188,10 @@ Path(sys.argv[sys.argv.index("-o") + 1]).write_bytes(b"test wallpaper")
             "XDG_RUNTIME_DIR": str(self.wayland_runtime),
             "TEST_REPORT": str(report_path),
             "TEST_WALLPAPER_PID": str(self.wallpaper_pid),
-            "TEST_WALLPAPER": wallpaper,
+            "TEST_EXPECT_WALLPAPER": str(int(
+                wallpaper == "local" or (wallpaper == "remote" and curl_exit == 0))),
+            "TEST_CURL_REPORT": str(self.curl_report),
+            "TEST_CURL_EXIT": str(curl_exit),
             "TEST_BROWSER_EXIT": str(exit_code),
             "TEST_BROWSER_SIGNAL": "9" if crash else "",
         }
@@ -377,6 +388,41 @@ Path(sys.argv[sys.argv.index("-o") + 1]).write_bytes(b"test wallpaper")
                     self.assert_private_fresh_session(report)
                     self.assertFalse(Path(report["session"]).exists())
                     self.assertTrue(wallpaper_gone)
+
+    def test_remote_wallpaper_has_bounded_download_and_private_storage(self):
+        completed, report, wallpaper_gone = self.run_launcher(wallpaper="remote")
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assert_private_fresh_session(report)
+        arguments = json.loads(self.curl_report.read_text())
+        self.assertEqual(arguments[arguments.index("--connect-timeout") + 1], "10")
+        self.assertEqual(arguments[arguments.index("--max-time") + 1], "30")
+        self.assertIn("-sfL", arguments)
+        download = Path(arguments[arguments.index("-o") + 1])
+        self.assertEqual(download.parent, Path(report["session"]))
+        self.assertTrue(report["wallpaper_download_present"])
+        self.assertFalse(download.exists(), "session cleanup must remove wallpaper data")
+        self.assertTrue(wallpaper_gone)
+
+    def test_failed_wallpaper_transfer_does_not_display_partial_file_or_block_browser(self):
+        # curl uses 22 for an HTTP error with --fail and 28 for a timeout.
+        for curl_exit in (22, 28):
+            with self.subTest(curl_exit=curl_exit):
+                completed, report, wallpaper_gone = self.run_launcher(
+                    wallpaper="remote", curl_exit=curl_exit)
+                self.assertEqual(completed.returncode, 0, completed.stderr)
+                self.assert_private_fresh_session(report)
+                arguments = json.loads(self.curl_report.read_text())
+                self.assertEqual(arguments[arguments.index("--connect-timeout") + 1], "10")
+                self.assertEqual(arguments[arguments.index("--max-time") + 1], "30")
+                self.assertFalse(report["wallpaper_download_present"],
+                                 "partial data must be removed before the browser starts")
+                self.assertFalse(self.wallpaper_pid.exists(),
+                                 "swaybg must not start for a failed transfer")
+                self.assertTrue(wallpaper_gone)
+                self.assertIn("Wallpaper download failed; continuing without wallpaper",
+                              completed.stderr)
+                self.assertIn("[kiosk] Starting USB picker and browser", completed.stdout)
+                self.assertNotIn("https://image.example", completed.stdout + completed.stderr)
 
     def test_killed_browser_cleans_profile_and_wallpaper(self):
         completed, report, wallpaper_gone = self.run_launcher(

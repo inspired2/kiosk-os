@@ -147,8 +147,7 @@ testing; a pending entry is not a pass.
 |---|---|
 | Target native `usb-automount` check | PASS |
 | Target native `admin-ssh` check, including generated live/disk configuration | PASS |
-| Complete host test suite | PASS: 172 tests using the standard discovery command |
-| Target native `python-regressions` with Python 3.14.10, Pillow 13.0.0 and OpenSSH | PASS: all 172 tests, no skips |
+| Target native `python-regressions` with Python 3.14.10, Pillow 13.0.0 and OpenSSH | PASS: all 193 tests, no skips, including offline diagnostics and bounded startup downloads |
 | Target native `usb-picker-backend` | PASS: packaged backend check in English and Russian UTF-8 locales |
 | Target native `usb-picker-gtk-guard` | PASS: patched GTK builds; loader, type and incompatible-library checks pass |
 | Target native `usb-picker-gtk-lifecycle` | Blocked locally: Xvfb cannot create its Unix listening sockets in this environment; mandatory in GitHub Actions |
@@ -182,6 +181,18 @@ remains mandatory: a local infrastructure failure is not treated as a pass.
 - [Portal 1.22.1 backend and policy discovery](https://github.com/flatpak/xdg-desktop-portal/blob/1.22.1/src/xdp-portal-config.c)
 
 ## Hardware acceptance before release
+
+The remaining report of a completely black screen on the previously working
+Intel Zenbook is not yet explained by a physical boot log. A passing portal
+readiness check does not exercise the real GPU, boot-splash handoff or Chromium
+rendering. Use the local-only `boot_diagnostics=yes` option described in
+[Boot diagnostics](boot-diagnostics.md) when SSH is unavailable. It saves an
+early checkpoint and later bounded reports to the configuration partition.
+
+Remote configuration and wallpaper downloads now have 10-second connection
+and 30-second total timeouts. This prevents a connected but stalled server
+from holding the configuration service or browser launcher indefinitely;
+whether a stalled download caused this hardware report remains unconfirmed.
 
 Use the candidate built by the passing workflow. Keep the known working
 v1.1.0 image available for comparison. Record the candidate commit, kiosk

@@ -8,9 +8,17 @@
   outputs = { self, nixpkgs }: let
     targetSystem = "x86_64-linux";
 
+    imageIdentity = { ... }: {
+      environment.etc."kiosk/build-identity".text = builtins.toJSON {
+        projectRevision = self.rev or (self.dirtyRev or "unknown");
+        nixpkgsRevision = nixpkgs.rev or "unknown";
+      };
+    };
+
     # Shared kiosk modules (used by both ISO and disk)
     kioskModules = [
       ./modules/default.nix
+      imageIdentity
       ({ lib, ... }: { system.stateVersion = "24.11"; })
     ];
 
@@ -51,6 +59,7 @@
       modules = [
         "${nixpkgs}/nixos/modules/profiles/all-hardware.nix"
         ./modules/default.nix
+        imageIdentity
         ({ lib, ... }: { system.stateVersion = "24.11"; })
         ({ config, lib, pkgs, modulesPath, ... }: {
           # Bootloader for disk — use GRUB for maximum compatibility

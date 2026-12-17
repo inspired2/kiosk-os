@@ -13,6 +13,7 @@ in
     ./usb.nix
     ./power.nix
     ./config-fetcher.nix
+    ./diagnostics.nix
     ./admin.nix
     ./installer.nix
   ];

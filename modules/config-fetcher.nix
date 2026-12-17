@@ -8,11 +8,22 @@ let
     CONFIG_DIR="/etc/kiosk"
     CONFIG_FILE="$CONFIG_DIR/config"
     USB_CONFIG_FILE=""
+    USB_CONFIG_MOUNT_USED="no"
 
     # 1. Check for config on USB partition labeled KIOSK_CFG
-    if [ -b /dev/disk/by-label/KIOSK_CFG ]; then
+    # Optional diagnostics owns a writable mount. Use its private, exact-byte
+    # local snapshot instead of attempting a conflicting read-only block mount.
+    # The snapshot survives capture cleanup until reboot, including when
+    # network-online delays this service beyond the diagnostic capture window.
+    if [ -f /run/kiosk-boot-diagnostics/enabled ] && \
+       [ -f /run/kiosk-boot-diagnostics/local-config ]; then
+      USB_CONFIG_FILE="/run/kiosk-boot-diagnostics/local-config"
+      echo "[kiosk-config] Using local configuration snapshot"
+    elif [ -b /dev/disk/by-label/KIOSK_CFG ]; then
       mkdir -p /mnt/kiosk-cfg
-      mount -o ro /dev/disk/by-label/KIOSK_CFG /mnt/kiosk-cfg 2>/dev/null || true
+      if mount -o ro /dev/disk/by-label/KIOSK_CFG /mnt/kiosk-cfg 2>/dev/null; then
+        USB_CONFIG_MOUNT_USED="yes"
+      fi
       if [ -f /mnt/kiosk-cfg/kiosk.conf ]; then
         USB_CONFIG_FILE="/mnt/kiosk-cfg/kiosk.conf"
         echo "[kiosk-config] Found config on USB partition"
@@ -38,8 +49,9 @@ let
     if [ -f "$CONFIG_FILE" ]; then
       REMOTE_URL=$(grep -E "^kiosk_config=" "$CONFIG_FILE" | cut -d'=' -f2- | xargs || true)
       if [ -n "$REMOTE_URL" ]; then
-        echo "[kiosk-config] Fetching remote config from $REMOTE_URL"
-        if ${pkgs.curl}/bin/curl -sfL "$REMOTE_URL" -o "$CONFIG_FILE.remote" --connect-timeout 10; then
+        echo "[kiosk-config] Fetching remote config"
+        if ${pkgs.curl}/bin/curl -sfL "$REMOTE_URL" -o "$CONFIG_FILE.remote" \
+          --connect-timeout 10 --max-time 30; then
           # Strip auto_install from remote config (security)
           grep -v "^auto_install=" "$CONFIG_FILE.remote" > "$CONFIG_FILE"
           echo "[kiosk-config] Remote config loaded"
@@ -100,7 +112,9 @@ let
     fi
 
     echo "[kiosk-config] Configuration complete"
-    umount /mnt/kiosk-cfg 2>/dev/null || true
+    if [ "$USB_CONFIG_MOUNT_USED" = "yes" ]; then
+      umount /mnt/kiosk-cfg 2>/dev/null || true
+    fi
   '';
 in
 {
