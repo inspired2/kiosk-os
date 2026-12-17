@@ -74,6 +74,9 @@ jobs:
       - name: Check native file dialog stays hidden
         run: nix build --no-link .#checks.x86_64-linux.usb-picker-gtk-lifecycle
 
+      - name: Check USB picker startup before Chromium
+        run: nix build --no-link .#checks.x86_64-linux.usb-picker-session-startup
+
       - name: Build ISO
         run: nix build .#iso
 

@@ -49,6 +49,7 @@ installation's packages.
 | ISO naming | Set `image.baseName` and `image.fileName` so the raw ISO and final USB image still use `kiosk-os.iso`. This keeps the `KIOSK_CFG` appender and artifact workflow connected to the correct file. |
 | SSH startup | Account for the separate, preceding `sshd-keygen.service`. Runtime configuration and public-key validation still gate the SSH listener. |
 | Browser and picker | Rebase the native GTK chooser guard onto GTK3 3.24.52 and review its integration against Chromium 159 and Cage 0.3.1. Retain explicit version checks for future dependency updates. |
+| Portal discovery | Use `XDG_DESKTOP_PORTAL_DIR` for portal 1.22.1 and place both `kiosk.portal` and the restrictive `portals.conf` in that directory. The old Nix-specific variable is no longer read. |
 | Continuous integration | Run the complete Python suite with the pinned Python, Pillow and OpenSSH packages, and add a mandatory native dialog lifecycle check before building the image. |
 
 Keep `auto_install=no` for live USB testing. Enable disk installation only when
@@ -84,6 +85,21 @@ schemas, desktop schemas, icon themes, image loaders and fonts explicitly.
 Writable XDG directories under the isolated build directory hold GTK state
 and font caches. Resource checks run before display startup; the test does not
 depend on a desktop session or a writable home directory on the CI runner.
+
+The separate `usb-picker-session-startup` check exercises the actual backend,
+portal frontend, private D-Bus bus and supervisor under headless Cage. It uses
+the same session wrapper as production and substitutes only the final browser
+command with a readiness probe. The probe must be reached before the timeout;
+missing portal discovery is a test failure.
+
+This check addresses the black screen reported after the first 26.11 image
+booted. The old launcher exported `NIX_XDG_DESKTOP_PORTAL_DIR`, which the new
+frontend ignores. Without the custom FileChooser interface, the supervisor
+waits and never launches Chromium, while Cage can show its empty scene and
+mouse pointer. In 1.22.1 the replacement `XDG_DESKTOP_PORTAL_DIR` overrides both
+the backend and policy searches, so the two files must be kept together.
+This is a source-confirmed startup incompatibility; the corrected image still
+needs verification on the affected kiosk.
 
 The backend and preview checks exercise the target PyGObject/GTK APIs and
 Pillow decoder, including Cyrillic text, raw image buffers, EXIF orientation
@@ -136,6 +152,8 @@ testing; a pending entry is not a pass.
 | Target native `usb-picker-backend` | PASS: packaged backend check in English and Russian UTF-8 locales |
 | Target native `usb-picker-gtk-guard` | PASS: patched GTK builds; loader, type and incompatible-library checks pass |
 | Target native `usb-picker-gtk-lifecycle` | Blocked locally: Xvfb cannot create its Unix listening sockets in this environment; mandatory in GitHub Actions |
+| Target native `usb-picker-session-startup` | Blocked locally at Cage's display-socket creation; must pass in GitHub Actions |
+| Packaged portal discovery and policy | PASS: both files are in the dedicated directory, the production launcher selects it, and `default=none` / `FileChooser=kiosk` are retained |
 | Target native `usb-picker-previews` | PASS: target Pillow decoder and packaged executable checks |
 | Live and installed NixOS evaluation and system closures | PASS: both evaluate and build on 26.11, with the retained 24.11 state compatibility setting |
 | Raw ISO filename | PASS: base name `kiosk-os`, configured and actual builder filename `kiosk-os.iso` |
@@ -161,6 +179,7 @@ remains mandatory: a local infrastructure failure is not treated as a pass.
 - [Chromium Wayland dialog lifetime](https://chromium.googlesource.com/chromium/src/+/refs/tags/159.0.8154.58/ui/gtk/wayland/gtk_ui_platform_wayland.cc)
 - [GTK 3.24.52 chooser implementation](https://github.com/GNOME/gtk/blob/3.24.52/gtk/gtkfilechooserdialog.c)
 - [Cage 0.3.1 compositor source](https://github.com/cage-kiosk/cage/tree/v0.3.1)
+- [Portal 1.22.1 backend and policy discovery](https://github.com/flatpak/xdg-desktop-portal/blob/1.22.1/src/xdp-portal-config.c)
 
 ## Hardware acceptance before release
 

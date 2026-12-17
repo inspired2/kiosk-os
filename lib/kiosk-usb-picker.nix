@@ -30,6 +30,9 @@ let
       Interfaces=org.freedesktop.impl.portal.FileChooser;
       UseIn=kiosk;
       EOF
+      # The current frontend uses XDG_DESKTOP_PORTAL_DIR for both backend
+      # definitions and policy, ignoring the ordinary XDG config directories.
+      cp ${portalConfig} "$out/share/xdg-desktop-portal/portals/portals.conf"
       runHook postInstall
     '';
     meta.platforms = lib.platforms.linux;
@@ -70,14 +73,15 @@ let
     exec ${browserPackage}/bin/chromium --gtk-version=3 "$@"
   '';
 
-  session = writeShellScriptBin "kiosk-picker-session" ''
+  # Keep the production and startup-test launchers on exactly the same portal
+  # discovery, policy and private-bus path. The final child is chosen at build
+  # time, never from kiosk configuration or a runtime environment override.
+  mkSession = browserCommand: writeShellScriptBin "kiosk-picker-session" ''
     set -euo pipefail
     : "''${XDG_CONFIG_HOME:?private session configuration is required}"
-    ${pkgs.coreutils}/bin/mkdir -m 0700 -p "$XDG_CONFIG_HOME/xdg-desktop-portal"
-    ${pkgs.coreutils}/bin/cp ${portalConfig} "$XDG_CONFIG_HOME/xdg-desktop-portal/portals.conf"
     export XDG_CURRENT_DESKTOP=kiosk
-    unset XDG_DESKTOP_PORTAL_DIR
-    export NIX_XDG_DESKTOP_PORTAL_DIR=${backend}/share/xdg-desktop-portal/portals
+    unset NIX_XDG_DESKTOP_PORTAL_DIR
+    export XDG_DESKTOP_PORTAL_DIR=${backend}/share/xdg-desktop-portal/portals
     export GDK_BACKEND=wayland
     export GSETTINGS_BACKEND=memory
     # Helpers inherit the effective UTF-8 locale and the live Cage display.
@@ -87,7 +91,71 @@ let
       --backend ${backend}/bin/kiosk-usb-picker-portal \
       --frontend ${xdg-desktop-portal}/libexec/xdg-desktop-portal \
       --gdbus ${glib.bin}/bin/gdbus -- \
-      ${browser}/bin/kiosk-guarded-chromium "$@"
+      ${lib.escapeShellArgs browserCommand} "$@"
+  '';
+
+  session = mkSession [ "${browser}/bin/kiosk-guarded-chromium" ];
+
+  startupProbe = pkgs.writeShellScript "kiosk-picker-startup-probe" ''
+    set -euo pipefail
+    : "''${KIOSK_STARTUP_MARKER:?startup marker path is required}"
+    # Only the supervisor's final child can produce the success marker. Query
+    # the real frontend again after both supervised helpers became ready.
+    kiosk_portal_version=$(${glib.bin}/bin/gdbus call --session \
+      --dest org.freedesktop.portal.Desktop \
+      --object-path /org/freedesktop/portal/desktop \
+      --method org.freedesktop.DBus.Properties.Get \
+      org.freedesktop.portal.FileChooser version)
+    if ! printf '%s\n' "$kiosk_portal_version" | \
+      ${pkgs.gnugrep}/bin/grep -Eq '^\(<uint32 ([3-9]|[1-9][0-9]+)>,\)$'; then
+      printf 'Unexpected FileChooser version: %s\n' "$kiosk_portal_version" >&2
+      exit 1
+    fi
+    printf '%s\n' "$kiosk_portal_version" > "$KIOSK_STARTUP_MARKER"
+  '';
+
+  startupSession = mkSession [ startupProbe ];
+
+  startupTests = pkgs.runCommand "kiosk-usb-picker-startup-tests" {} ''
+    set -euo pipefail
+    mkdir -p "$out"
+    # Keep writable state separate from Nix's build HOME. Cage creates a real
+    # Wayland display; the backend, frontend, bus and readiness probes are the
+    # production programs, with service activation still disabled.
+    export XDG_RUNTIME_DIR="$TMPDIR/kiosk-picker-runtime"
+    export XDG_CONFIG_HOME="$TMPDIR/kiosk-picker-config"
+    export XDG_CACHE_HOME="$TMPDIR/kiosk-picker-cache"
+    export XDG_DATA_HOME="$TMPDIR/kiosk-picker-data"
+    install -d -m0700 "$XDG_RUNTIME_DIR" "$XDG_CONFIG_HOME" \
+      "$XDG_CACHE_HOME" "$XDG_DATA_HOME"
+    unset DISPLAY WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS DBUS_SESSION_BUS_PID
+    export WLR_BACKENDS=headless
+    export WLR_HEADLESS_OUTPUTS=1
+    export WLR_RENDERER=pixman
+    export LANG=C.UTF-8
+    export LC_ALL=C.UTF-8
+    export PYTHONDONTWRITEBYTECODE=1
+    export G_MESSAGES_DEBUG=all
+    export KIOSK_STARTUP_MARKER="$out/frontend-ready"
+
+    # This check must fail if a socket, compositor or helper cannot start.
+    # Bound the entire launch and cleanup, including a stalled helper.
+    if ${pkgs.coreutils}/bin/timeout --signal=TERM --kill-after=10s 45s \
+      ${cage}/bin/cage -d -- ${startupSession}/bin/kiosk-picker-session \
+      > "$out/startup.log" 2>&1; then
+      if [ ! -s "$KIOSK_STARTUP_MARKER" ]; then
+        cat "$out/startup.log" >&2
+        printf 'Picker session ended before the ready probe ran.\n' >&2
+        exit 1
+      fi
+    else
+      kiosk_startup_status=$?
+      cat "$out/startup.log" >&2
+      printf 'Picker startup check failed with status %s.\n' "$kiosk_startup_status" >&2
+      exit "$kiosk_startup_status"
+    fi
+    printf 'Real Wayland backend and FileChooser frontend startup passed: '
+    cat "$KIOSK_STARTUP_MARKER"
   '';
 in
 assert lib.assertMsg (chromium.version == "159.0.8154.58")
@@ -95,5 +163,5 @@ assert lib.assertMsg (chromium.version == "159.0.8154.58")
 assert lib.assertMsg (cage.version == "0.3.1")
   "Review native GTK chooser cancellation and transient-parent lifetime before changing Cage.";
 {
-  inherit backend browser browserPackage session guard busConfig portalConfig imagePreview;
+  inherit backend browser browserPackage session guard busConfig portalConfig imagePreview startupTests;
 }

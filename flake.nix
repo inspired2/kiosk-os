@@ -129,6 +129,7 @@
       };
       usb-picker-gtk-guard = usbPicker.guard.tests;
       usb-picker-gtk-lifecycle = usbPicker.guard.lifecycleTests;
+      usb-picker-session-startup = usbPicker.startupTests;
       usb-picker-previews = usbPicker.imagePreview.tests;
       usb-picker-backend = kioskIso.pkgs.runCommand "kiosk-usb-picker-backend-check" {} ''
         export LOCALE_ARCHIVE=${kioskIso.pkgs.glibcLocales}/lib/locale/locale-archive

@@ -93,6 +93,12 @@ FileChooser backend is configured. The private bus has no service-activation
 directories, so it cannot start a generic chooser or leave activated helper
 processes behind.
 
+On the NixOS 26.11 branch, `XDG_DESKTOP_PORTAL_DIR` points to a dedicated store
+directory containing both `kiosk.portal` and `portals.conf`. Portal 1.22.1 uses
+that directory for both backend discovery and policy selection. Keeping the
+files together preserves `default=none` and `FileChooser=kiosk`; the obsolete
+`NIX_XDG_DESKTOP_PORTAL_DIR` is cleared.
+
 `scripts/kiosk-picker-session.py` supervises both helpers and Chromium. A helper
 failure closes that browser session. Normal browser exit also stops the
 helpers and their process groups. The existing launcher then removes the
@@ -109,10 +115,10 @@ GTK3, Chromium and Cage version assertions require a review of this integration
 when those dependencies change. The Chromium binary itself is unchanged; only GTK3
 and the lightweight wrappers are rebuilt.
 
-The reviewed Cage version does not expose xdg-foreign window exporters. This
-also avoids Chromium 138's asynchronous native-dialog parent callback during
-cancellation. Moving the guard to another compositor requires a fresh review
-of that callback's lifetime.
+The reviewed Cage version does not expose xdg-foreign window exporters.
+Chromium's native-dialog parent callback and cancellation lifetime are reviewed
+for each pinned version; see the [26.11 upgrade guide](nixos-26.11-upgrade.md)
+for the current review. Moving to another compositor requires a fresh review.
 
 `scripts/kiosk_usb_picker.py` accepts the automounter's current read-only mounts
 under `/run/media/kiosk/USB-MAJOR-MINOR`. It verifies their filesystem type,
@@ -146,7 +152,9 @@ python3 -m unittest discover -s tests -v
 nix build --no-link \
   .#checks.x86_64-linux.usb-picker-backend \
   .#checks.x86_64-linux.usb-picker-gtk-guard \
-  .#checks.x86_64-linux.usb-picker-previews
+  .#checks.x86_64-linux.usb-picker-previews \
+  .#checks.x86_64-linux.usb-picker-gtk-lifecycle \
+  .#checks.x86_64-linux.usb-picker-session-startup
 nix build .#iso
 ```
 
@@ -165,7 +173,12 @@ chooser method overrides. Preview tests cover real raster decoding, EXIF
 orientation, corrupt input, bounded caches, stale callbacks, cancellation and
 subprocess timeouts. The plain Python suite skips raster-codec tests when
 Pillow is absent; the dedicated native Nix preview check always runs them
-using the packaged Pillow and codecs. These checks do not open a display.
+using the packaged Pillow and codecs. The loader, backend and preview checks
+do not open a display. The GTK lifecycle check opens real dialogs under Xvfb.
+The startup check uses headless Cage, the real D-Bus services and the production
+session setup to verify that FileChooser becomes ready and the final child is
+launched. It substitutes only that final browser command with a probe; it does
+not establish that Chromium renders correctly on physical graphics hardware.
 
 ## Acceptance test on the kiosk
 
@@ -229,6 +242,7 @@ the guard or enable a generic chooser backend to hide a startup failure.
 
 - [xdg-desktop-portal FileChooser backend contract](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.impl.portal.FileChooser.html)
 - [Portal backend selection](https://flatpak.github.io/xdg-desktop-portal/docs/portals.conf.html)
-- [Chromium 138 chooser selection](https://github.com/chromium/chromium/blob/138.0.7204.49/ui/shell_dialogs/shell_dialog_linux.cc)
-- [Chromium 138 GTK loading](https://github.com/chromium/chromium/blob/138.0.7204.49/ui/gtk/gtk_compat.cc)
-- [Pinned portal 1.18.4 FileChooser implementation](https://github.com/flatpak/xdg-desktop-portal/blob/1.18.4/src/file-chooser.c)
+- [Chromium 159 chooser selection](https://github.com/chromium/chromium/blob/159.0.8154.58/ui/shell_dialogs/shell_dialog_linux.cc)
+- [Chromium 159 GTK loading](https://github.com/chromium/chromium/blob/159.0.8154.58/ui/gtk/gtk_compat.cc)
+- [Pinned portal 1.22.1 FileChooser implementation](https://github.com/flatpak/xdg-desktop-portal/blob/1.22.1/src/file-chooser.c)
+- [Pinned portal 1.22.1 backend and policy search](https://github.com/flatpak/xdg-desktop-portal/blob/1.22.1/src/xdp-portal-config.c)
