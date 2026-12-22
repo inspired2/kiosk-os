@@ -179,6 +179,14 @@
           disk = kioskDisk.config;
         };
       };
+      hardware-firmware = import ./lib/kiosk-firmware-check.nix {
+        pkgs = kioskIso.pkgs;
+        configurations = {
+          live = kioskIso.config;
+          disk = kioskDisk.config;
+          diagnostic = kioskDiagnosticIso.config;
+        };
+      };
       boot-diagnostics-vm = import ./lib/kiosk-boot-diagnostics-check.nix {
         pkgs = kioskIso.pkgs;
       };

@@ -147,6 +147,7 @@ testing; a pending entry is not a pass.
 |---|---|
 | Target native `usb-automount` check | PASS |
 | Target native `admin-ssh` check, including generated live/disk configuration | PASS |
+| Target native `hardware-firmware` check | PASS: reproduced missing AMD firmware before the fix; all three configured firmware trees, compressed file contents and kernel search paths pass after enabling shared firmware. |
 | Target native `python-regressions` with Python 3.14.10, Pillow 13.0.0 and OpenSSH | PASS: all 196 tests, no skips, including offline diagnostics, visible failure phases and bounded startup downloads |
 | Target native `usb-picker-backend` | PASS: packaged backend check in English and Russian UTF-8 locales |
 | Target native `usb-picker-gtk-guard` | PASS: patched GTK builds; loader, type and incompatible-library checks pass |
@@ -183,10 +184,33 @@ remains mandatory: a local infrastructure failure is not treated as a pass.
 
 ## Hardware acceptance before release
 
-The remaining report of a completely black screen on the previously working
-Intel Zenbook is not yet explained by a physical boot log. A passing portal
-readiness check does not exercise the real GPU, boot-splash handoff or Chromium
-rendering. Use the local-only `boot_diagnostics=yes` option described in
+A physical diagnostic log from revision `b4f0323` identifies a firmware
+configuration omission in the live image. AMDGPU cannot load
+`amdgpu/picasso_gpu_info.bin` and reports a fatal GPU initialization error.
+Only the firmware framebuffer remains, while Cage repeatedly exits with
+status 1. Networking, configuration loading and the installer gate finish
+successfully. The same log also reports unavailable
+`rtl_nic/rtl8168h-2.fw` firmware, although the Ethernet link comes up.
+
+The live and diagnostic configurations had redistributable firmware disabled;
+the installed configuration already enabled it through its all-hardware
+profile. The shared kiosk configuration now explicitly enables
+`hardware.enableRedistributableFirmware`, so all variants provide the firmware
+through NixOS's normal kernel search path. The `hardware-firmware` check verifies
+the actual configured firmware trees and validates compressed files before
+the workflow produces an ISO:
+
+```bash
+nix build --no-link -L .#checks.x86_64-linux.hardware-firmware
+```
+
+This corrects the observed packaging error. A physical boot must still verify
+GPU initialization and the complete graphical session. The supplied log
+identifies an AMD Picasso/Raven GPU; it does not establish the failure mode on
+the separately reported Intel Zenbook. A passing portal or firmware check
+does not exercise the physical GPU or display.
+
+Use the local-only `boot_diagnostics=yes` option described in
 [Boot diagnostics](boot-diagnostics.md) when SSH is unavailable. It saves an
 early checkpoint and later bounded reports to the configuration partition.
 If the correct local setting and image are confirmed but no report appears,
@@ -197,7 +221,7 @@ collector's progress; it does not establish or fix the cause of the black screen
 Remote configuration and wallpaper downloads now have 10-second connection
 and 30-second total timeouts. This prevents a connected but stalled server
 from holding the configuration service or browser launcher indefinitely;
-whether a stalled download caused this hardware report remains unconfirmed.
+the supplied AMD boot log shows configuration startup completing successfully.
 
 Use the candidate built by the passing workflow. Keep the known working
 v1.1.0 image available for comparison. Record the candidate commit, kiosk

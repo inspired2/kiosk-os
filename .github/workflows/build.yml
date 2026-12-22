@@ -79,6 +79,9 @@ jobs:
       - name: Check SSH configuration and administrator keys
         run: nix build --no-link .#checks.x86_64-linux.admin-ssh
 
+      - name: Check live, diagnostic and installed hardware firmware
+        run: nix build --no-link -L .#checks.x86_64-linux.hardware-firmware
+
       - name: Check native USB picker and Chromium fallback guard
         run: >-
           nix build --no-link
