@@ -148,12 +148,12 @@ testing; a pending entry is not a pass.
 | Target native `usb-automount` check | PASS |
 | Target native `admin-ssh` check, including generated live/disk configuration | PASS |
 | Target native `hardware-firmware` check | PASS: reproduced missing AMD firmware before the fix; all three configured firmware trees, compressed file contents and kernel search paths pass after enabling shared firmware. |
-| Target native `python-regressions` with Python 3.14.10, Pillow 13.0.0 and OpenSSH | PASS: all 198 tests, no skips, including offline diagnostics, session stream selection, private filename redaction, launcher exit records and bounded startup downloads |
+| Target native `python-regressions` with Python 3.14.10, Pillow 13.0.0 and OpenSSH | PASS: all 202 tests, no skips, including effective-config permission normalization from private snapshots, remote/local fallback, offline diagnostics, session stream selection, private filename redaction and bounded startup downloads |
 | Target native `usb-picker-backend` | PASS: packaged backend check in English and Russian UTF-8 locales |
 | Target native `usb-picker-gtk-guard` | PASS: patched GTK builds; loader, type and incompatible-library checks pass |
 | Target native `usb-picker-gtk-lifecycle` | Blocked locally: Xvfb cannot create its Unix listening sockets in this environment; mandatory in GitHub Actions |
 | Target native `usb-picker-session-startup` | Blocked locally at Cage's display-socket creation; must pass in GitHub Actions |
-| `boot-diagnostics-vm` with a real FAT32 USB volume | Evaluation, VM driver build, script type/lint checks and FAT32 fixture creation/readback pass, including the added production-PAM session logging fixture. VM execution, including the new journal capture assertions, is blocked locally because `/dev/kvm` is unavailable; mandatory in GitHub Actions before building either ISO variant. |
+| `boot-diagnostics-vm` with a real FAT32 USB volume | Evaluation, VM driver build, script type/lint checks and FAT32 fixture creation/readback pass, including production-PAM session logging and effective-config access checks as the kiosk user. VM execution, including these journal and access assertions, is blocked locally because `/dev/kvm` is unavailable; mandatory in GitHub Actions before building either ISO variant. |
 | Packaged portal discovery and policy | PASS: both files are in the dedicated directory, the production launcher selects it, and `default=none` / `FileChooser=kiosk` are retained |
 | Target native `usb-picker-previews` | PASS: target Pillow decoder and packaged executable checks |
 | Live, installed and diagnostic NixOS evaluation and system closures | PASS: all three evaluate and build on 26.11, with the retained 24.11 state compatibility setting |
@@ -218,7 +218,26 @@ to the PAM login-session scope. The service now tags its journal streams as
 `kiosk-session`, and the collector reads that bounded stream in a separate
 section. The launcher also logs its exit status. This addresses the missing
 failure evidence; it does not establish or correct the remaining startup
-failure. The next physical capture is needed to identify the actual error.
+failure.
+
+The subsequent capture from `9974b4e` identifies the launcher failure:
+`/etc/kiosk/config: Permission denied`, followed by exit status 1. The private
+diagnostic snapshot is `0600`; copying it into a fresh effective-config file
+retained root-only access. The configuration loader now explicitly publishes
+the final effective settings as `root:kiosk 0640` after all content rewrites,
+while retaining the snapshot's private permissions. Regression coverage starts
+with an absent destination and a real `0600` source; the VM check also reads
+the result as the actual kiosk user and rejects unauthorized reads/writes.
+
+That same capture contains repeated SquashFS Zstd decompression failures for
+one compressed block. Its graphics snapshot shows only the simple framebuffer;
+Cage falls back to Pixman and reaches the launcher before the configuration
+access error. The log does not identify the origin of the corrupt data, and
+the permission fix does not establish that the image/USB read errors or full
+graphics startup are resolved. Verify the ISO against its artifact checksum
+and compare the flashed system area with that ISO. Exclude the writable
+`KIOSK_CFG` partition from a byte comparison after configuration or diagnostic
+files have changed.
 
 The supplied log
 identifies an AMD Picasso/Raven GPU; it does not establish the failure mode on

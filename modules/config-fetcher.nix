@@ -69,6 +69,15 @@ let
       echo "auto_install=$LOCAL_AUTO_INSTALL" >> "$CONFIG_FILE"
     fi
 
+    # Publish the final settings for the unprivileged browser and idle watcher.
+    # A fresh cp from the private diagnostic snapshot inherits root-only 0600;
+    # remote replacement and sed -i retain that mode. Normalize only the
+    # effective file after those writes, keeping the source snapshot private.
+    if [ -f "$CONFIG_FILE" ]; then
+      ${pkgs.coreutils}/bin/chown root:kiosk -- "$CONFIG_FILE"
+      ${pkgs.coreutils}/bin/chmod 0640 -- "$CONFIG_FILE"
+    fi
+
     # 6. Apply WiFi configuration
     if [ -f "$CONFIG_FILE" ]; then
       CONNECTION=$(grep -E "^connection=" "$CONFIG_FILE" | cut -d'=' -f2- | xargs || echo "wired")

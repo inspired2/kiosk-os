@@ -143,6 +143,17 @@ cannot make the loader lose its configuration after collection ends. Remote
 configuration still has its ordinary precedence. No network service, desktop
 or maintenance shell is enabled by this feature.
 
+The retained snapshot stays root-only (`0600` in a `0700` directory). After
+selecting the effective local/remote settings and restoring `auto_install`,
+the configuration loader publishes `/etc/kiosk/config` as `root:kiosk 0640`.
+The browser launcher and idle watcher can read it, root can update it, and
+unrelated accounts cannot read it. This explicitly sets runtime permissions
+instead of inheriting the snapshot's root-only mode through `cp`.
+
+The FAT-volume VM check reads the published file as `kiosk`, rejects writes
+by that user and access by an unrelated account, and rechecks that the private
+diagnostic snapshot remains inaccessible to `kiosk`.
+
 ## Remaining boot verification
 
 The `usb-picker-session-startup` check proves portal readiness under headless

@@ -81,6 +81,11 @@ pkgs.testers.runNixOSTest {
       group = kioskConfig.users.users.kiosk.group;
     };
     users.groups.${kioskConfig.users.users.kiosk.group} = {};
+    users.users.kiosk-config-outsider = {
+      isSystemUser = true;
+      group = "kiosk-config-outsider";
+    };
+    users.groups.kiosk-config-outsider = {};
     environment.etc."kiosk/version".text = "diagnostics-vm-test\n";
     environment.etc."kiosk/build-identity".text = builtins.toJSON {
       projectRevision = "diagnostics-vm-fixture";
@@ -303,7 +308,26 @@ pkgs.testers.runNixOSTest {
             machine.wait_for_unit(fetcher, timeout=dt.timedelta(seconds=30))
             assert machine.get_unit_info(gate)["Result"] == "success", \
                 "the network barrier must be released normally, not time out"
-            machine.succeed("cmp /etc/kiosk/config ${localConfig}")
+            assert machine.succeed(
+                "stat -c '%U:%G:%a' /etc/kiosk/config"
+            ).strip() == "root:kiosk:640"
+            machine.succeed("runuser -u kiosk -- cmp /etc/kiosk/config ${localConfig}")
+            assert machine.succeed(
+                "runuser -u kiosk-config-outsider -- id -un"
+            ).strip() == "kiosk-config-outsider"
+            machine.fail("runuser -u kiosk-config-outsider -- cat /etc/kiosk/config")
+            for user in ("kiosk", "kiosk-config-outsider"):
+                # The redirection must happen after runuser drops privileges.
+                # Opening for append tests actual write permission without
+                # changing the file even if a regression makes it writable.
+                machine.fail(
+                    f"runuser -u {user} -- ${pkgs.bash}/bin/bash "
+                    "-c 'exec 3>> /etc/kiosk/config'"
+                )
+            assert machine.succeed(f"stat -c '%u:%a' {state}").strip() == "0:700"
+            assert machine.succeed(f"stat -c '%u:%a' {state}/local-config").strip() == "0:600"
+            machine.succeed(f"cmp {state}/local-config ${localConfig}")
+            machine.fail(f"runuser -u kiosk -- cat {state}/local-config")
             machine.succeed("grep -Fx 'auto_install=no' /etc/kiosk/config")
             machine.succeed(
                 f"journalctl --boot --no-pager -u {fetcher} | "
