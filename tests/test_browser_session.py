@@ -385,6 +385,9 @@ raise SystemExit(status)
                     completed, report, wallpaper_gone = self.run_launcher(
                         wallpaper=wallpaper, exit_code=exit_code)
                     self.assertEqual(completed.returncode, exit_code, completed.stderr)
+                    self.assertIn("[kiosk] Launcher started", completed.stdout)
+                    self.assertIn(f"[kiosk] Launcher exited with status {exit_code}",
+                                  completed.stderr)
                     self.assert_private_fresh_session(report)
                     self.assertFalse(Path(report["session"]).exists())
                     self.assertTrue(wallpaper_gone)

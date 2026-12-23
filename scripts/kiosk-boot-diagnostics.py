@@ -57,11 +57,23 @@ def opted_in(data: bytes) -> bool:
 
 
 def redact(text: str) -> str:
-    text = re.sub(r"(?i)\b[a-z][a-z0-9+.-]*://[^\s<>\"']+", "[URL redacted]", text)
     text = re.sub(r"(?im)\b(?:ssh-(?:rsa|ed25519)|ecdsa-sha2-\S+|sk-\S+)\s+"
                   r"[A-Za-z0-9+/=]+[^\r\n]*", "[SSH key redacted]", text)
-    return re.sub(r"(?im)(\b(?:SerialNumber|Serial Number|ID_SERIAL(?:_SHORT)?)\s*[:=]\s*)"
+    text = re.sub(r"(?im)(\b(?:SerialNumber|Serial Number|ID_SERIAL(?:_SHORT)?)\s*[:=]\s*)"
                   r"[^\r\n]*", r"\1[redacted]", text)
+    # Session stderr can mention a selected file without a file:// scheme.
+    # Preserve quoted error context, but redact the rest of an unquoted line:
+    # spaces in USB labels and filenames are not reliable path delimiters.
+    # Handle file URIs before generic URLs, which stop at spaces/apostrophes
+    # and would otherwise leave a private filename suffix in the report.
+    text = re.sub(r"(?i)([\"'])file://[^\r\n]*\1", r"\1[path redacted]\1", text)
+    text = re.sub(r"(?i)\bfile://[^\r\n]*", "[path redacted]", text)
+    private_path = r"/(?:home|root|media|mnt|run/(?:media|kiosk-session|user/[0-9]+/doc))"
+    text = re.sub(rf"([\"']){private_path}(?:/[^\r\n]*)?\1",
+                  r"\1[path redacted]\1", text)
+    text = re.sub(rf"(?<![\w/]){private_path}(?:/[^\r\n]*|(?=$|[\s:]))",
+                  "[path redacted]", text)
+    return re.sub(r"(?i)\b[a-z][a-z0-9+.-]*://[^\s<>\"']+", "[URL redacted]", text)
 
 
 def add_report(report: bytes, text: str) -> bytes:
@@ -406,6 +418,11 @@ class Diagnostics:
             ("kernel graphics/firmware journal", "journalctl", [*journal[:-1], "--lines=300", "--dmesg",
                 r"--grep=(?i)drm|i915|\bxe\b|firmware|framebuffer"], 32768),
             ("display/session journal", "journalctl", [*journal, *[arg for unit in LOG_UNITS for arg in ("-u", unit)]], 98304),
+            # PAMName=cage may attribute output to session-*.scope instead of
+            # cage-tty1.service. Query the inherited stdout/stderr stream tag
+            # separately: adding -u here would hide those messages again.
+            ("kiosk session output", "journalctl", [*journal,
+                "_TRANSPORT=stdout", "SYSLOG_IDENTIFIER=kiosk-session"], 98304),
             ("PCI graphics and drivers", "lspci", ["-nnk"], 32768),
             ("process names (no arguments)", "ps", ["-e", "-o", "pid=,ppid=,stat=,comm="], 32768),
         ]

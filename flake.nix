@@ -189,6 +189,7 @@
       };
       boot-diagnostics-vm = import ./lib/kiosk-boot-diagnostics-check.nix {
         pkgs = kioskIso.pkgs;
+        kioskConfig = kioskIso.config;
       };
       usb-picker-gtk-guard = usbPicker.guard.tests;
       usb-picker-gtk-lifecycle = usbPicker.guard.lifecycleTests;

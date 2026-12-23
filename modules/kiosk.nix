@@ -33,6 +33,7 @@ let
           echo "[kiosk] Session cleanup deferred to systemd" >&2
         fi
       fi
+      echo "[kiosk] Launcher exited with status $kiosk_exit_status" >&2
       exit "$kiosk_exit_status"
     }
     trap cleanup_session EXIT
@@ -168,6 +169,10 @@ in
       XKB_DEFAULT_OPTIONS = "grp:win_space_toggle";
     };
     serviceConfig = {
+      # PAM moves this login session into a session scope. Keep an identifier
+      # on its inherited journal streams so boot reports can find Cage and
+      # launcher errors even when journalctl -u cage-tty1 cannot.
+      SyslogIdentifier = "kiosk-session";
       Restart = "always";
       RestartSec = 2;
       KillMode = "control-group";

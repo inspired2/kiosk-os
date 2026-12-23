@@ -148,12 +148,12 @@ testing; a pending entry is not a pass.
 | Target native `usb-automount` check | PASS |
 | Target native `admin-ssh` check, including generated live/disk configuration | PASS |
 | Target native `hardware-firmware` check | PASS: reproduced missing AMD firmware before the fix; all three configured firmware trees, compressed file contents and kernel search paths pass after enabling shared firmware. |
-| Target native `python-regressions` with Python 3.14.10, Pillow 13.0.0 and OpenSSH | PASS: all 196 tests, no skips, including offline diagnostics, visible failure phases and bounded startup downloads |
+| Target native `python-regressions` with Python 3.14.10, Pillow 13.0.0 and OpenSSH | PASS: all 198 tests, no skips, including offline diagnostics, session stream selection, private filename redaction, launcher exit records and bounded startup downloads |
 | Target native `usb-picker-backend` | PASS: packaged backend check in English and Russian UTF-8 locales |
 | Target native `usb-picker-gtk-guard` | PASS: patched GTK builds; loader, type and incompatible-library checks pass |
 | Target native `usb-picker-gtk-lifecycle` | Blocked locally: Xvfb cannot create its Unix listening sockets in this environment; mandatory in GitHub Actions |
 | Target native `usb-picker-session-startup` | Blocked locally at Cage's display-socket creation; must pass in GitHub Actions |
-| `boot-diagnostics-vm` with a real FAT32 USB volume | Evaluation, VM driver build, script type/lint checks and FAT32 fixture creation/readback pass. VM execution is blocked locally because `/dev/kvm` is unavailable; mandatory in GitHub Actions before building either ISO variant. |
+| `boot-diagnostics-vm` with a real FAT32 USB volume | Evaluation, VM driver build, script type/lint checks and FAT32 fixture creation/readback pass, including the added production-PAM session logging fixture. VM execution, including the new journal capture assertions, is blocked locally because `/dev/kvm` is unavailable; mandatory in GitHub Actions before building either ISO variant. |
 | Packaged portal discovery and policy | PASS: both files are in the dedicated directory, the production launcher selects it, and `default=none` / `FileChooser=kiosk` are retained |
 | Target native `usb-picker-previews` | PASS: target Pillow decoder and packaged executable checks |
 | Live, installed and diagnostic NixOS evaluation and system closures | PASS: all three evaluate and build on 26.11, with the retained 24.11 state compatibility setting |
@@ -205,7 +205,22 @@ nix build --no-link -L .#checks.x86_64-linux.hardware-firmware
 ```
 
 This corrects the observed packaging error. A physical boot must still verify
-GPU initialization and the complete graphical session. The supplied log
+the complete graphical session. A later complete physical capture from
+revision `618a457` confirms that AMDGPU initializes, the `amdgpu` driver is
+bound, `card1` and `renderD128` exist, and HDMI is connected. Configuration
+loading and the installer gate also finish. Cage still repeatedly exits with
+status 1 (31 restarts by about 108 seconds after boot), so hardware acceptance
+has not passed.
+
+That capture contains service/PAM lifecycle messages but no Cage or launcher
+stderr. The collector's unit-only journal filter can miss output attributed
+to the PAM login-session scope. The service now tags its journal streams as
+`kiosk-session`, and the collector reads that bounded stream in a separate
+section. The launcher also logs its exit status. This addresses the missing
+failure evidence; it does not establish or correct the remaining startup
+failure. The next physical capture is needed to identify the actual error.
+
+The supplied log
 identifies an AMD Picasso/Raven GPU; it does not establish the failure mode on
 the separately reported Intel Zenbook. A passing portal or firmware check
 does not exercise the physical GPU or display.

@@ -35,12 +35,32 @@ The diagnostic mount is released when collection ends.
 - Pending systemd jobs and service state/exit codes, including network setup,
   configuration fetching, Plymouth, logind, Cage and SSH.
 - Kernel messages and graphics device/connector information.
-- Bounded Cage, Plymouth and logind journal entries, plus process names.
+- Bounded Cage, Plymouth and logind service journal entries, plus process names.
+- A separate `kiosk session output` section with Cage and inherited launcher,
+  picker and browser stdout/stderr. The launcher records entry, progress and
+  its exit status without printing its configuration or command line.
 
 The collector does not copy raw configuration, SSH key material, browser
-profiles, process arguments or process environments into the report. URLs in
-captured text are redacted. A private copy of the local configuration is held
-in RAM for the normal configuration loader; it is not part of the report.
+profiles, process arguments or process environments into the report. URLs and
+recognized home, USB, document-portal and disposable-profile paths in captured
+text are redacted. For an unquoted private path, the remainder of that line is
+removed because filenames can contain spaces. A private copy of the local
+configuration is held in RAM for the normal configuration loader; it is not
+part of the report.
+
+Cage opens a PAM login session. Its processes can belong to a `session-*.scope`
+unit, so collecting only `journalctl -u cage-tty1` can show restart failures
+while missing the program's actual error. The service assigns the inherited
+journal streams the `kiosk-session` identifier. The collector queries that
+identifier and the stdout/stderr transport separately from the service filter;
+it does not collect every message from the kiosk user or every login session.
+See the systemd documentation for
+[PAMName and SyslogIdentifier](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html).
+
+An `active/running` sample is not enough to establish a successful launch.
+Read `NRestarts` and the surrounding lifecycle journal as well: a fast restart
+loop can be sampled during a newly started attempt. Exit status 1 by itself
+does not identify whether Cage, the launcher, the picker or Chromium failed.
 
 ## How to interpret a missing report
 
@@ -93,6 +113,10 @@ services in a NixOS VM with a preseeded FAT32 `KIOSK_CFG` volume attached as USB
 storage. It verifies the first report, the complete 0/30/90-second capture,
 unmounting, reading the report back through a fresh FAT mount, and loading the
 preserved local configuration after deliberately delayed network readiness.
+It also runs a small stdout/stderr probe with the production Cage service's
+evaluated journal/TTY settings and PAM configuration, including a child in a
+login-session scope. Its output must appear in the report while an unrelated
+same-user journal stream and private path/URL contents remain excluded.
 It uses the actual collector and mount tools; the existing Python unit tests
 remain a separate layer of checks.
 

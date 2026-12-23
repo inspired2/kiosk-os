@@ -43,6 +43,43 @@ class ConfigAndOutputTests(unittest.TestCase):
             self.assertNotIn(private, report)
         self.assertIn("renderer initialization failed", report)
 
+    def test_session_paths_are_redacted_without_hiding_driver_errors(self):
+        text = (
+            'Cannot open "/run/media/kiosk/ФОТО ОТПУСК/Иван.jpg": permission denied\n'
+            "Cannot open '/media/USB/Семья/Фото.png': read failed\n"
+            "Cannot open '/media/USB/O'Reilly Family/Портрет.jpg': read failed\n"
+            'Cannot open "/run/user/1001/doc/abcd/Портрет.jpg": read failed\n'
+            'Cannot open "/run/kiosk-session/session.123/profile/selected-photos": read failed\n'
+            "Selected file: /mnt/USB Снимки/Имя Фамилия.jpg\n"
+            "Selected file: /home/kiosk/USB/Снимок.jpg\n"
+            "Selected file: /root/Личное/Снимок.jpg\n"
+            "EGL initialization failed on /dev/dri/card1\n"
+            "Cannot connect to /run/user/1001/wayland-0\n"
+            "Missing /nix/store/example-mesa/lib/libEGL.so\n"
+        )
+        report = diagnostics.redact(text)
+        for private in ("ОТПУСК", "Иван", "Семья", "Портрет", "selected-photos",
+                        "Имя", "Фамилия", "Снимок", "Личное", "Reilly", "Family", "/home/kiosk"):
+            self.assertNotIn(private, report)
+        self.assertIn('Cannot open "[path redacted]": permission denied', report)
+        self.assertIn("Cannot open '[path redacted]': read failed", report)
+        self.assertIn("EGL initialization failed on /dev/dri/card1", report)
+        self.assertIn("Cannot connect to /run/user/1001/wayland-0", report)
+        self.assertIn("Missing /nix/store/example-mesa/lib/libEGL.so", report)
+
+    def test_file_urls_with_spaces_and_apostrophes_hide_the_entire_filename(self):
+        text = (
+            'Cannot open "file:///run/media/kiosk/Family Trip/Alice.jpg": denied\n'
+            "Cannot open file:///run/media/kiosk/O'Reilly.jpg: denied\n"
+            "Cannot open 'file:///home/kiosk/Dad's Photos/Снимок.jpg': denied\n"
+        )
+        report = diagnostics.redact(text)
+        for private in ("Family", "Trip", "Alice", "Reilly", "Dad", "Photos", "Снимок"):
+            self.assertNotIn(private, report)
+        self.assertIn('Cannot open "[path redacted]": denied', report)
+        self.assertIn("Cannot open '[path redacted]': denied", report)
+        self.assertIn("Cannot open [path redacted]\n", report)
+
     def test_report_and_subprocess_output_have_hard_size_limits(self):
         report = diagnostics.add_report(b"", "x" * (diagnostics.MAX_REPORT + 100))
         self.assertEqual(len(report), diagnostics.MAX_REPORT)
@@ -288,6 +325,16 @@ class PreparationAndCaptureTests(unittest.TestCase):
             self.assertIn("--dmesg", command)
             self.assertIn("--lines=300", command)
             self.assertEqual(options["limit"], 32768)
+        session_queries = [(command, options) for command, options in self.volume.commands
+                           if "SYSLOG_IDENTIFIER=kiosk-session" in command]
+        self.assertEqual(len(session_queries), 3)
+        for command, options in session_queries:
+            self.assertIn("--boot", command)
+            self.assertIn("_TRANSPORT=stdout", command)
+            self.assertIn("--lines=500", command)
+            self.assertNotIn("-u", command)
+            self.assertEqual(options["limit"], 98304)
+        self.assertIn("--- kiosk session output; exit=0 ---", report)
         for command, options in self.volume.commands:
             self.assertTrue(Path(command[0]).is_absolute())
             self.assertLessEqual(options["timeout"], 4)

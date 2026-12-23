@@ -1,6 +1,30 @@
-{ pkgs }:
+{ pkgs, kioskConfig }:
 
 let
+  cageService = kioskConfig.systemd.services.cage-tty1;
+  cagePamName = cageService.serviceConfig.PAMName;
+  childCgroupFile = "/run/${cageService.serviceConfig.RuntimeDirectory}/probe-child-cgroup";
+  sessionProbe = pkgs.writeShellScript "kiosk-journal-session-probe" ''
+    set -eu
+    printf '%s\n' '[kiosk-probe] stdout marker'
+    printf '%s\n' '[kiosk-probe] EGL initialization failed; https://session-private.invalid/?token=kiosk-session-private' >&2
+    printf '%s\n' '[kiosk-probe] cannot open "/run/media/kiosk/Тест USB/личный файл.txt"' >&2
+    ${pkgs.bash}/bin/bash -c '
+      set -eu
+      while IFS= read -r cgroup; do
+        printf "%s\n" "$cgroup"
+      done < /proc/self/cgroup > "$RUNTIME_DIRECTORY/probe-child-cgroup"
+      printf "%s\n" "[kiosk-probe] child stderr marker" >&2
+      while [ ! -e /run/kiosk-test-release-session ]; do
+        ${pkgs.coreutils}/bin/sleep 0.1
+      done
+    ' &
+    wait "$!"
+  '';
+  unrelatedProbe = pkgs.writeShellScript "kiosk-journal-unrelated-probe" ''
+    printf '%s\n' '[kiosk-unrelated-probe] must not enter the boot report'
+  '';
+
   localConfig = pkgs.writeText "kiosk-diagnostics-test.conf" ''
     boot_diagnostics=yes
     connection=wired
@@ -51,10 +75,50 @@ pkgs.testers.runNixOSTest {
     ];
     boot.kernelModules = [ "usb_storage" "vfat" ];
     environment.systemPackages = [ pkgs.util-linux pkgs.dosfstools ];
-    users.users.kiosk = { isNormalUser = true; };
+    users.users.kiosk = {
+      isNormalUser = true;
+      home = kioskConfig.users.users.kiosk.home;
+      group = kioskConfig.users.users.kiosk.group;
+    };
+    users.groups.${kioskConfig.users.users.kiosk.group} = {};
     environment.etc."kiosk/version".text = "diagnostics-vm-test\n";
     environment.etc."kiosk/build-identity".text = builtins.toJSON {
       projectRevision = "diagnostics-vm-fixture";
+    };
+
+    # Exercise the production journald/PAM/TTY setup without starting a
+    # compositor or importing the kiosk's network/configuration dependencies.
+    # A test-specific tag or PAM stack could hide the unit-to-scope log loss.
+    security.pam.services.${cagePamName}.text =
+      kioskConfig.security.pam.services.${cagePamName}.text;
+    systemd.services.kiosk-test-session-probe = {
+      wantedBy = [ "multi-user.target" ];
+      after = [
+        "systemd-logind.service"
+        "systemd-user-sessions.service"
+        "getty@tty1.service"
+      ];
+      wants = [ "systemd-logind.service" ];
+      inherit (cageService) conflicts environment;
+      unitConfig = {
+        inherit (cageService.unitConfig) ConditionPathExists;
+      };
+      serviceConfig = cageService.serviceConfig // {
+        ExecStart = "${sessionProbe}";
+        Restart = "no";
+      };
+    };
+    systemd.services.kiosk-test-unrelated-probe = {
+      wantedBy = [ "multi-user.target" ];
+      serviceConfig = {
+        Type = "oneshot";
+        RemainAfterExit = true;
+        User = cageService.serviceConfig.User;
+        ExecStart = "${unrelatedProbe}";
+        StandardOutput = "journal";
+        StandardError = "journal";
+        SyslogIdentifier = "kiosk-unrelated-probe";
+      };
     };
 
     # Hold the real config fetcher behind network-online until capture and
@@ -80,12 +144,24 @@ pkgs.testers.runNixOSTest {
   testScript = ''
     import datetime as dt
     import json
+    import re
 
     state = "/run/kiosk-boot-diagnostics"
     device = "/dev/disk/by-label/KIOSK_CFG"
     collector = "kiosk-boot-diagnostics.service"
     gate = "kiosk-test-network-gate.service"
     fetcher = "kiosk-config-fetcher.service"
+    probe = "kiosk-test-session-probe.service"
+    unrelated = "kiosk-test-unrelated-probe.service"
+    child_marker = "[kiosk-probe] child stderr marker"
+    unrelated_marker = "[kiosk-unrelated-probe] must not enter the boot report"
+
+    def journal_records(tag):
+        output = machine.succeed(
+            "journalctl --boot --no-pager --output=json "
+            f"_TRANSPORT=stdout SYSLOG_IDENTIFIER={tag}"
+        )
+        return [json.loads(line) for line in output.splitlines() if line.strip()]
 
     def assert_network_is_held():
         assert machine.get_unit_info(gate)["ActiveState"] == "activating", \
@@ -131,6 +207,34 @@ pkgs.testers.runNixOSTest {
             assert "build_identity=" in prepared and "diagnostics-vm-fixture" in prepared
             assert "kiosk-vm-private" not in prepared
 
+        with subtest("Production PAM session output is scoped and independently tagged"):
+            machine.wait_for_unit(probe, timeout=dt.timedelta(seconds=15))
+            machine.wait_for_unit(unrelated, timeout=dt.timedelta(seconds=15))
+            machine.wait_until_succeeds(
+                "journalctl --boot --no-pager --output=cat "
+                "_TRANSPORT=stdout SYSLOG_IDENTIFIER=kiosk-session | "
+                f"grep -Fx '{child_marker}'",
+                timeout=dt.timedelta(seconds=15),
+            )
+            entries = journal_records("kiosk-session")
+            child_entries = [entry for entry in entries if entry.get("MESSAGE") == child_marker]
+            assert child_entries, "the real child must write to the inherited production journal stream"
+            # Inherited stream metadata can describe the stream's creator.
+            # Read the child's own cgroup instead of assuming journal fields
+            # are refreshed after PAM moves processes to their session scope.
+            child_cgroup = machine.succeed("cat ${childCgroupFile}")
+            assert re.search(r"/session-[^/\n]+\.scope(?:/|\n|$)", child_cgroup), child_cgroup
+            machine.wait_until_succeeds(
+                "journalctl --boot --no-pager --output=cat "
+                "_TRANSPORT=stdout SYSLOG_IDENTIFIER=kiosk-unrelated-probe | "
+                f"grep -Fx '{unrelated_marker}'",
+                timeout=dt.timedelta(seconds=15),
+            )
+            unrelated_entries = journal_records("kiosk-unrelated-probe")
+            assert any(entry.get("MESSAGE") == unrelated_marker for entry in unrelated_entries), \
+                "the excluded same-user record must actually exist in the journal"
+            assert_network_is_held()
+
         with subtest("Production capture finishes all three snapshots and unmounts"):
             # Keep the production 0/30/90-second schedule unchanged. Wait for
             # either completion or failure so a failed unit gets useful logs.
@@ -171,6 +275,14 @@ pkgs.testers.runNixOSTest {
                 assert f"=== snapshot target={target}s;" in report
             for section in ("service states", "kernel journal", "process names (no arguments)"):
                 assert f"--- {section};" in report
+            assert "--- kiosk session output;" in report
+            for marker in ("[kiosk-probe] stdout marker", child_marker,
+                           "[kiosk-probe] EGL initialization failed", "[kiosk-probe] cannot open"):
+                assert marker in report, marker
+            for private in ("session-private.invalid", "kiosk-session-private",
+                            "/run/media/kiosk/Тест USB", "личный файл.txt"):
+                assert private not in report, private
+            assert unrelated_marker not in report
             assert "kiosk-vm-private" not in report
             assert int(machine.succeed(f"stat -c %s {report_path}")) <= 1024 * 1024
             machine.succeed("cmp /mnt/kiosk-diagnostics-check/kiosk.conf ${localConfig}")
@@ -178,6 +290,12 @@ pkgs.testers.runNixOSTest {
                          "-maxdepth 1 -name '*.tmp' -print -quit)\"")
             machine.copy_from_machine(report_path, "diagnostics")
             machine.succeed("${pkgs.util-linux.mount}/bin/umount -- /mnt/kiosk-diagnostics-check")
+            machine.succeed("touch /run/kiosk-test-release-session")
+            machine.wait_until_succeeds(
+                f"test $(systemctl show --property=ActiveState --value {probe}) = inactive",
+                timeout=dt.timedelta(seconds=10),
+            )
+            assert machine.get_unit_info(probe)["Result"] == "success"
 
         with subtest("Delayed config fetcher uses the retained private snapshot"):
             assert_network_is_held()
@@ -198,8 +316,10 @@ pkgs.testers.runNixOSTest {
         # A successful best-effort service exit is never enough to pass this
         # test. Show the real mount/unit/journal evidence for any failed check.
         for command in (
-            f"systemctl --no-pager -l status {collector} {gate} {fetcher}",
+            f"systemctl --no-pager -l status {collector} {gate} {fetcher} {probe} {unrelated}",
             f"journalctl --boot --no-pager -u {collector} -u {gate} -u {fetcher}",
+            "journalctl --boot --no-pager --output=json _TRANSPORT=stdout SYSLOG_IDENTIFIER=kiosk-session",
+            "journalctl --boot --no-pager --output=json _TRANSPORT=stdout SYSLOG_IDENTIFIER=kiosk-unrelated-probe",
             "systemctl list-jobs --no-pager",
             "findmnt --real --output TARGET,SOURCE,FSTYPE,OPTIONS",
             f"ls -ld {state} {state}/enabled {state}/local-config {state}/mount-state",
