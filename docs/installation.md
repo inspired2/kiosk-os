@@ -10,13 +10,21 @@
 
 ### 1. Download the ISO
 
-Download the latest `kiosk-os.iso` from the [Releases](../../releases) page.
+Download `kiosk-os-v2.0.1-x86_64.iso` and `SHA256SUMS` from the
+[v2.0.1 release](https://github.com/inspired2/kiosk-os/releases/tag/v2.0.1).
+The assets are published after the tag's Build ISO workflow succeeds.
+
+Verify the two downloaded files in the same directory before flashing:
+
+```bash
+sha256sum --check SHA256SUMS
+```
 
 ### 2. Flash to USB
 
 **Linux / macOS:**
 ```bash
-sudo dd if=kiosk-os.iso of=/dev/sdX bs=4M status=progress
+sudo dd if=kiosk-os-v2.0.1-x86_64.iso of=/dev/sdX bs=4M status=progress
 sync
 ```
 
@@ -25,7 +33,7 @@ Replace `/dev/sdX` with your USB stick device. Use `lsblk` (Linux) or `diskutil 
 **Windows:**
 
 Use [Rufus](https://rufus.ie/) or [balenaEtcher](https://etcher.balena.io/):
-1. Select `kiosk-os.iso`
+1. Select `kiosk-os-v2.0.1-x86_64.iso`
 2. Select your USB stick
 3. Click "Flash"
 
@@ -44,7 +52,7 @@ See [configuration.md](configuration.md) for all available parameters.
 
 ### 4. Edit the config on the USB stick
 
-Images built with the browser-restart/config-partition fix include a 64 MiB
+The release image includes a 64 MiB
 FAT32 partition labeled **`KIOSK_CFG`**. After flashing the entire USB device,
 unplug and reconnect it so the host rereads its partition table. Open
 `KIOSK_CFG` and edit the existing **`kiosk.conf`** in its root directory.

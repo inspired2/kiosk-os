@@ -1,7 +1,7 @@
 # Releasing kiosk-os
 
-`main` is the release branch. The current release configuration is **1.1.0**,
-tagged **`v1.1.0`**. The first numbered release remains available as `v1.0.0`.
+`main` is the release branch. The current release configuration is **2.0.1**,
+tagged **`v2.0.1`**. Earlier releases remain available as `v1.0.0` and `v1.1.0`.
 Feature development continues on separate branches.
 
 ## Version metadata
@@ -21,18 +21,21 @@ rejects a tag that differs from `v<version>` and requires a nonempty notes file.
 1. Merge the reviewed feature/fix branch into `main`.
 2. Update `VERSION`, the matching release notes, and version-specific download
    examples in the documentation.
-3. Run `python3 -m unittest discover -s tests -v` and `nix build .#iso` on a
-   Linux build host, or allow the branch workflow to perform the ISO build.
+3. Run `nix build --no-link .#checks.x86_64-linux.python-regressions` and the
+   native checks from the Build ISO workflow, then build `nix build .#iso` on a
+   Linux build host. The display checks require working local display sockets;
+   the boot-diagnostics VM requires accessible KVM. Alternatively, let the
+   branch workflow execute these gates and the ISO build before tagging.
 4. Perform the kiosk acceptance checks relevant to the changes. Record any
    remaining limits in the release notes.
 5. Commit the release configuration before creating an annotated tag.
 
-For v1.1.0, once `main` contains the reviewed merge and release configuration:
+For v2.0.1, once `main` contains the reviewed merge and release configuration:
 
 ```sh
 git switch main
-git tag -a v1.1.0 -m "kiosk-os v1.1.0"
-git push --atomic origin main refs/tags/v1.1.0
+git tag -a v2.0.1 -m "kiosk-os v2.0.1"
+git push --atomic origin main refs/tags/v2.0.1
 ```
 
 Do not recreate the tag if it already exists. When importing a prepared Git
@@ -49,9 +52,11 @@ The existing Build ISO workflow runs on pushes to `main` and tags `v*`.
 For a version tag it:
 
 1. Checks the tag against `VERSION` and verifies the release notes.
-2. Runs the Python regression suite and all five native checks: USB label
-   decoding, SSH configuration, the picker backend, GTK fallback protection
-   and image previews. It then builds `nix build .#iso`.
+2. Runs the target-package Python regression suite, USB label decoding, SSH
+   configuration, hardware firmware, picker backend, GTK fallback guard,
+   image previews, GTK dialog lifecycle, real Wayland picker startup, and the
+   boot-diagnostics FAT32 VM checks. It then builds `nix build .#iso`, including
+   the USB configuration-partition checks. These gates must not be skipped.
 3. Copies `result/iso/kiosk-os.iso` to
    `dist/kiosk-os-v<version>-x86_64.iso`.
 4. Generates and verifies `dist/SHA256SUMS`.
@@ -65,10 +70,14 @@ tag and retry the failed job after resolving a transient runner/build failure.
 If the source needs changes, use a new version/tag rather than moving a
 published tag.
 
-For v1.1.0 the intended assets are:
+Version tags select the standard production image. The diagnostic image is
+selected only by a branch run named `diagnostic/nixos-26.11`, and is not the
+release asset.
+
+For v2.0.1 the intended assets are:
 
 ```text
-kiosk-os-v1.1.0-x86_64.iso
+kiosk-os-v2.0.1-x86_64.iso
 SHA256SUMS
 ```
 

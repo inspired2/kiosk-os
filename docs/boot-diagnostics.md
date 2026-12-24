@@ -1,6 +1,6 @@
 # Boot diagnostics without SSH
 
-The 26.11 development image can save boot diagnostics onto its `KIOSK_CFG`
+The kiosk image can save boot diagnostics onto its `KIOSK_CFG`
 partition. This is useful when the screen is black and SSH is unavailable.
 It captures evidence; enabling it does not select a different graphics driver.
 

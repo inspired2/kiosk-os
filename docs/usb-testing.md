@@ -2,16 +2,16 @@
 
 ## Build and configuration
 
-The published v1.1.0 release includes the USB-only picker, image previews and
-the Cyrillic volume-label fix, using its original NixOS 24.11 dependency pin.
-See the [release notes](releases/v1.1.0.md) for that release's confirmed hardware
-checks and remaining acceptance tests. The `feat/nixos-26.11` branch upgrades
-the dependencies; see the [upgrade guide](nixos-26.11-upgrade.md) for its pin,
-current verification status and additional hardware acceptance checks.
+The v2.0.1 release retains the USB-only picker, image previews and Cyrillic
+volume-label support while upgrading the dependency pin to NixOS 26.11.
+See the [release notes](releases/v2.0.1.md) and
+[upgrade guide](nixos-26.11-upgrade.md) for the pin, confirmed hardware checks
+and remaining validation limits. The earlier v1.1.0 release remains available
+with its original NixOS 24.11 dependency pin.
 
 Build the chosen branch using `nix build .#iso` (Linux x86_64 with Nix and
 flakes), or select that branch in the **Build ISO** workflow on GitHub Actions.
-Pushes to `feat/nixos-26.11` also start the workflow automatically.
+Pushes to `main` and version tags also start the workflow automatically.
 The Build ISO workflow runs the Python and native checks, builds the ISO and
 uploads the image and checksum as the `kiosk-os-iso` workflow artifact.
 Download the artifact from the Actions run, unpack it and flash the ISO to a
@@ -92,10 +92,11 @@ findmnt -rn -o TARGET,SOURCE,FSTYPE,OPTIONS | grep /run/media/kiosk/
 ls -l /home/kiosk/USB/
 ```
 
-Version 1.1 includes the SSH startup and multiple-key fixes described in
-[SSH administration](ssh-administration.md). Real kiosk login with each
-configured key remains an acceptance check; automated validation alone does
-not establish network access to the physical kiosk.
+The SSH startup and multiple-key fixes described in
+[SSH administration](ssh-administration.md) are retained. The v2.0.1 acceptance
+journal confirms a public-key administrator login on the installed kiosk.
+Login with every configured key, rejection of removed keys and disabling SSH
+remain separate acceptance checks.
 
 ## Validation and limitations
 
@@ -119,8 +120,8 @@ The root service uses the kernel filesystem drivers directly, with no UDisks,
 udiskie, polkit changes or desktop packages. A filesystem can still contain
 malformed or hostile data; read-only/noexec flags are not a complete security
 boundary. Keep the kernel and Chromium updated. The 24.11 pin belongs to the
-published v1.1.0 baseline; this branch prepares the upgrade to NixOS 26.11.
-Complete the candidate's automated and hardware checks before deploying it.
+published v1.1.0 baseline; v2.0.1 uses NixOS 26.11. Complete the relevant
+automated and hardware checks when updating the image or deploying new hardware.
 Version 1.0 and earlier automount-only branches retain the ordinary Chromium
 file picker, which may allow browsing other readable local paths. Version 1.1
 restricts upload selection as described in [the picker guide](usb-only-picker.md).

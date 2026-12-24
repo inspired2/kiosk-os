@@ -2,13 +2,14 @@
 
 **Open-source kiosk operating system built on NixOS.**
 
-**Version 1.1.0** is maintained on `main` and released as the `v1.1.0` tag.
-See the [release notes](docs/releases/v1.1.0.md) and
+**Version 2.0.1** is maintained on `main` and released as the `v2.0.1` tag.
+See the [release notes](docs/releases/v2.0.1.md) and
 [release procedure](docs/releasing.md).
 
-The `feat/nixos-26.11` development branch prepares the NixOS 26.11 upgrade.
+This release uses the pinned NixOS 26.11 base and includes the browser startup,
+hardware firmware and configuration fixes validated during the upgrade.
 See the [upgrade and hardware validation guide](docs/nixos-26.11-upgrade.md)
-for its scope, build instructions and verification status. It is not a new release.
+for the dependency versions, validation evidence and remaining limitations.
 
 Boot a compatible x86-64 PC from USB into a fullscreen web kiosk, managed through a simple config file.
 
@@ -37,7 +38,7 @@ Existing kiosk solutions like [Porteus Kiosk](https://porteus-kiosk.org/) have m
 
 | Component | Choice |
 |---|---|
-| Base OS | [NixOS](https://nixos.org) |
+| Base OS | [NixOS 26.11](https://nixos.org) |
 | Display Server | [Cage](https://github.com/cage-kiosk/cage) (Wayland) |
 | Browser | [Chromium](https://www.chromium.org/) (kiosk mode) |
 | Boot Splash | [Plymouth](https://www.freedesktop.org/wiki/Software/Plymouth/) |
@@ -47,8 +48,8 @@ Existing kiosk solutions like [Porteus Kiosk](https://porteus-kiosk.org/) have m
 
 ### 1. Download
 
-Download `kiosk-os-v1.1.0-x86_64.iso` and `SHA256SUMS` from the
-[v1.1.0 release](https://github.com/inspired2/kiosk-os/releases/tag/v1.1.0).
+Download `kiosk-os-v2.0.1-x86_64.iso` and `SHA256SUMS` from the
+[v2.0.1 release](https://github.com/inspired2/kiosk-os/releases/tag/v2.0.1).
 The release and assets appear after the tag's Build ISO workflow succeeds.
 
 Verify both files in the same directory:
@@ -71,12 +72,12 @@ See [configs/full.conf](configs/full.conf) for all available options.
 ### 3. Flash to USB
 
 ```bash
-sudo dd if=kiosk-os-v1.1.0-x86_64.iso of=/dev/sdX bs=4M status=progress
+sudo dd if=kiosk-os-v2.0.1-x86_64.iso of=/dev/sdX bs=4M status=progress
 sync
 ```
 
-Use the whole USB device for `/dev/sdX`; this overwrites its contents. Images
-built for version 1 include a 64 MiB FAT32 partition labeled
+Use the whole USB device for `/dev/sdX`; this overwrites its contents. The release
+image includes a 64 MiB FAT32 partition labeled
 `KIOSK_CFG`. Reconnect the drive after flashing and edit `kiosk.conf` at the
 root of that partition, then safely eject. The initial file enables USB file
 uploads and keeps automatic disk installation disabled (`auto_install=no`).
@@ -125,7 +126,7 @@ Requires [Nix](https://nixos.org/download.html) with flakes enabled.
 ```bash
 git clone https://github.com/inspired2/kiosk-os.git
 cd kiosk-os
-git switch --detach v1.1.0
+git switch --detach v2.0.1
 nix build .#iso
 ```
 
@@ -161,11 +162,11 @@ Contributions are welcome! Please read [CONTRIBUTING.md](CONTRIBUTING.md) for co
 
 [AGPL-3.0](LICENSE)
 
-### USB automount and browser behavior in version 1.1
+### USB automount and browser behavior
 
 Enable `removable_devices=yes` for read-only customer USB mounts. See [USB testing](docs/usb-testing.md) for build, configuration and limitations.
 
-Version 1.1 opens a dedicated USB-only upload picker with
+The browser opens a dedicated USB-only upload picker with
 Russian/English labels, multiple-file selection, photo thumbnails and a larger
 selected-photo preview. Home and system-root locations are hidden. See
 [USB-only picker](docs/usb-only-picker.md) for its scope, build

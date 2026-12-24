@@ -1,15 +1,35 @@
 # NixOS 26.11 upgrade
 
-The `feat/nixos-26.11` branch upgrades the operating-system dependencies of
-kiosk-os v1.1.0. It starts from commit
-`3ffe71acd155009064a469c5b27df34f50c04841` and keeps the existing kiosk behavior
-and configuration format. The published v1.1.0 release remains the reference
-for rollback and comparison.
+kiosk-os **v2.0.1** adopts the NixOS 26.11 dependency upgrade while retaining
+the existing kiosk behavior and configuration format. The work began from
+v1.1.0 commit `3ffe71acd155009064a469c5b27df34f50c04841` on
+`feat/nixos-26.11` and continued on `diagnostic/nixos-26.11` while boot failures
+were investigated. The release preserves the runtime tested at `8cbad60` and
+adds version metadata and documentation. See the
+[v2.0.1 release notes](releases/v2.0.1.md).
 
-`VERSION` stays at `1.1.0` during this work. Historical release notes are
-unchanged. Complete the automated checks and hardware acceptance below before
-merging the upgrade and preparing a separately versioned release; do not
-create or move a release tag for this development build.
+The earlier v1.1.0 release remains available for rollback and comparison;
+its historical notes are unchanged. The tag workflow must pass all build
+gates before publishing the new production ISO and checksum.
+
+## Latest physical test
+
+On 2026-12-24 the maintainer reported normal operation, a successful test order,
+USB mounting, automatic installation and the default configuration options
+exercised on the upgraded kiosk. The supplied installed-system journal shows:
+
+- Local and remote configuration load successfully; both browser launches
+  parse the effective configuration without a permission error.
+- AMDGPU and the Radeon renderer initialize at 1920x1080/60 Hz.
+- Two customer USB partitions mount read-only.
+- An administrator authenticates successfully using a public key.
+- The first browser session exits with status 0 and a new session starts.
+
+This is the successful test that follows the historical startup failures
+described below. The capture lasts about 2 minutes 42 seconds and records
+`live=no`; it does not independently verify long-term operation, every SSH-key
+or USB-filesystem case, or the earlier live-image SquashFS read path. Remaining
+nonfatal warnings and test limits are recorded in the release notes.
 
 ## Dependency pin
 
@@ -98,8 +118,9 @@ frontend ignores. Without the custom FileChooser interface, the supervisor
 waits and never launches Chromium, while Cage can show its empty scene and
 mouse pointer. In 1.22.1 the replacement `XDG_DESKTOP_PORTAL_DIR` overrides both
 the backend and policy searches, so the two files must be kept together.
-This is a source-confirmed startup incompatibility; the corrected image still
-needs verification on the affected kiosk.
+This was a source-confirmed startup incompatibility. The latest physical test
+described above confirms that the updated picker/browser session now starts
+on the tested machine.
 
 The backend and preview checks exercise the target PyGObject/GTK APIs and
 Pillow decoder, including Cyrillic text, raw image buffers, EXIF orientation
@@ -111,37 +132,54 @@ browser work together on the deployed machine.
 
 Neither local Nix nor the GitHub CLI is required for this workflow.
 
-1. After the branch is pushed, open the repository's
+1. After the release commit and `v2.0.1` tag are pushed, open the repository's
    [Actions page](https://github.com/inspired2/kiosk-os/actions) and select
    **Build ISO**.
-2. Select **Run workflow**, choose **feat/nixos-26.11**, and start the run.
-   A push to this branch also starts the workflow automatically.
-3. Check that the run belongs to the intended branch and commit. All test
-   steps, including **Check native file dialog stays hidden**, must pass before
-   the ISO build is accepted.
-4. Download the run's **kiosk-os-iso** artifact and extract it. It contains the
-   ISO and `SHA256SUMS`; artifacts are retained for seven days.
-5. In that extracted directory, verify the download:
+2. Open the automatically started run for **v2.0.1**. Confirm its commit matches
+   the release tag. All test steps, including the native dialog lifecycle,
+   picker startup and FAT32 diagnostics VM checks, must pass.
+3. After the tag run succeeds, download the ISO and `SHA256SUMS` from the
+   [v2.0.1 release](https://github.com/inspired2/kiosk-os/releases/tag/v2.0.1).
+   The run also provides a **kiosk-os-iso** artifact retained for seven days.
+4. In the directory containing both files, verify the download:
 
 ```bash
 sha256sum --check SHA256SUMS
 ```
 
-Because `VERSION` is unchanged during development, the test artifact is named
-`kiosk-os-v1.1.0-x86_64.iso`. Identify it by its Actions run and commit; it is a
-development image with a different dependency pin from the published v1.1.0
-release. Branch builds upload artifacts without publishing a GitHub Release.
+The production asset is `kiosk-os-v2.0.1-x86_64.iso`. Release tags select the
+standard image, not the visible-boot diagnostic variant. To validate a later
+branch commit without publishing a release, use **Run workflow** on `main`
+or push to a branch already listed in the workflow. Branch runs upload
+artifacts without creating a GitHub Release.
+
+For a reproducible local release build:
+
+```bash
+git switch --detach v2.0.1
+nix build .#iso
+```
+
+Earlier upgrade artifacts carried the name `kiosk-os-v1.1.0-x86_64.iso`
+because development had not yet changed `VERSION`; identify those historical
+artifacts by their Actions run and commit, not by filename alone.
 
 Flash the complete image to the complete USB device as described in
 [installation](installation.md), reconnect it and edit `KIOSK_CFG/kiosk.conf`.
 The final Nix build output remains `result/iso/kiosk-os.iso` for maintainers
 building locally.
 
-## Verification status
+## Recorded automated verification
 
-Record results for the final branch commit before calling the upgrade ready.
-The statuses below distinguish host checks, target-package checks and hardware
-testing; a pending entry is not a pass.
+The table records upgrade validation before release versioning, including
+runtime revision `8cbad60`. It distinguishes local target-package checks from
+hardware testing and required CI execution. It does not substitute for the
+final `v2.0.1` tag run; a pending or locally blocked entry is not a pass.
+
+Revision `8cbad60` subsequently passed the full diagnostic-branch
+[Build ISO run](https://github.com/inspired2/kiosk-os/actions/runs/51256952324),
+including the display and VM gates that could not execute locally. The
+`v2.0.1` tag must repeat these checks and build the standard production image.
 
 | Check | Current result |
 |---|---|
@@ -159,7 +197,7 @@ testing; a pending entry is not a pass.
 | Live, installed and diagnostic NixOS evaluation and system closures | PASS: all three evaluate and build on 26.11, with the retained 24.11 state compatibility setting |
 | Raw ISO filename | PASS: base name `kiosk-os`, configured and actual builder filename `kiosk-os.iso` |
 | Complete ISO build and configuration-partition checks | Attempted locally; stopped during image generation before exhausting the 20 GiB workspace. Complete image and partition verification remain required in GitHub Actions. |
-| Physical live USB and disk installation | Pending hardware acceptance |
+| Physical kiosk test | Maintainer reports successful normal operation, order, USB mounting, installation and exercised configuration options. The latest journal confirms installed-system startup, two read-only USB partitions, SSH login and a clean browser restart; broader deployment checks remain below. |
 
 The Python checks cover the picker adapter, USB paths, image decoder, preview
 processes, browser session supervision, automount and SSH configuration. The
@@ -182,7 +220,11 @@ remains mandatory: a local infrastructure failure is not treated as a pass.
 - [Cage 0.3.1 compositor source](https://github.com/cage-kiosk/cage/tree/v0.3.1)
 - [Portal 1.22.1 backend and policy discovery](https://github.com/flatpak/xdg-desktop-portal/blob/1.22.1/src/xdp-portal-config.c)
 
-## Hardware acceptance before release
+## Historical boot failures and fixes
+
+The following captures document the investigation before the successful
+physical test above. Their failure states are historical, not the result of
+the latest installed-system run.
 
 A physical diagnostic log from revision `b4f0323` identifies a firmware
 configuration omission in the live image. AMDGPU cannot load
@@ -204,13 +246,13 @@ the workflow produces an ISO:
 nix build --no-link -L .#checks.x86_64-linux.hardware-firmware
 ```
 
-This corrects the observed packaging error. A physical boot must still verify
-the complete graphical session. A later complete physical capture from
+This corrected the observed packaging error, while physical boot testing
+was still needed to verify the complete graphical session. A later capture from
 revision `618a457` confirms that AMDGPU initializes, the `amdgpu` driver is
 bound, `card1` and `renderD128` exist, and HDMI is connected. Configuration
 loading and the installer gate also finish. Cage still repeatedly exits with
-status 1 (31 restarts by about 108 seconds after boot), so hardware acceptance
-has not passed.
+status 1 (31 restarts by about 108 seconds after boot), so that capture had
+not yet established a working browser session.
 
 That capture contains service/PAM lifecycle messages but no Cage or launcher
 stderr. The collector's unit-only journal filter can miss output attributed
@@ -233,14 +275,14 @@ That same capture contains repeated SquashFS Zstd decompression failures for
 one compressed block. Its graphics snapshot shows only the simple framebuffer;
 Cage falls back to Pixman and reaches the launcher before the configuration
 access error. The log does not identify the origin of the corrupt data, and
-the permission fix does not establish that the image/USB read errors or full
-graphics startup are resolved. Verify the ISO against its artifact checksum
+the permission fix alone did not establish that the image/USB read errors or
+full graphics startup were resolved. Verify the ISO against its artifact checksum
 and compare the flashed system area with that ISO. Exclude the writable
 `KIOSK_CFG` partition from a byte comparison after configuration or diagnostic
 files have changed.
 
-The supplied log
-identifies an AMD Picasso/Raven GPU; it does not establish the failure mode on
+These supplied diagnostic logs
+identify an AMD Picasso/Raven GPU; they do not establish the failure mode on
 the separately reported Intel Zenbook. A passing portal or firmware check
 does not exercise the physical GPU or display.
 
@@ -257,9 +299,13 @@ and 30-second total timeouts. This prevents a connected but stalled server
 from holding the configuration service or browser launcher indefinitely;
 the supplied AMD boot log shows configuration startup completing successfully.
 
-Use the candidate built by the passing workflow. Keep the known working
-v1.1.0 image available for comparison. Record the candidate commit, kiosk
-hardware and results, including any failed case.
+## Extended deployment checks
+
+Use the release image built by the passing tag workflow. Keep the known
+working v1.1.0 image available for comparison. Record the image commit,
+hardware and results, including any failed case. The successful test above
+does not mark every combination below as individually verified; repeat the
+relevant cases for each deployment and retain the results.
 
 - [ ] Boot the live USB on the actual kiosk using the deployed firmware mode;
       confirm display, network, boot flow and the effective `KIOSK_CFG` settings.
@@ -295,5 +341,6 @@ hardware and results, including any failed case.
       that missing or invalid administrator keys keep the listener disabled.
       Browser reset and USB uploads must continue to work when SSH is enabled.
 
-After these checks pass, prepare the chosen new application version and its
-release notes using the existing [release procedure](releasing.md).
+Use the existing [release procedure](releasing.md) for subsequent versions.
+Keep recorded hardware results separate from automated build results and
+document any remaining limits in the corresponding release notes.
