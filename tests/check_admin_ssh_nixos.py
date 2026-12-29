@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check evaluated NixOS SSH wiring and the packaged daemon's effective policy.
+"""Check evaluated SSH wiring and native OpenSSH/sudo authorization policies.
 
 Run only from the native Nix check. This never starts a listener, creates host
 keys, edits accounts, or reads the machine's runtime kiosk configuration.
@@ -29,6 +29,68 @@ def read_unit(text):
     unit.optionxform = str
     unit.read_string(text)
     return unit
+
+
+def check_sudo(name, facts):
+    def check(condition, message):
+        require(condition, f"{name}: {message}")
+
+    sudo = facts["sudo"]
+    check(sudo["enabled"], "sudo must be available for SSH maintenance")
+    check(sudo["execWheelOnly"], "the kiosk user must not be able to execute sudo")
+    check(sudo["wheelNeedsPassword"], "wheel membership alone must not grant passwordless sudo")
+    check("wheel" in sudo["adminGroups"], "admin must be able to execute the sudo wrapper")
+    check("wheel" not in sudo["kioskGroups"], "the browser account must remain outside wheel")
+
+    for binary in ("sudo", "sudoedit"):
+        wrapper = sudo["wrappers"][binary]
+        check(wrapper["owner"] == "root" and wrapper["group"] == "wheel",
+              f"{binary} wrapper must be root:wheel")
+        check(wrapper["setuid"], f"{binary} wrapper must be setuid")
+        check(wrapper["permissions"] == "u+rx,g+x",
+              f"{binary} wrapper must be inaccessible to users outside wheel")
+        check(wrapper["source"] == f"{sudo['package']}/bin/{binary}",
+              f"{binary} wrapper must execute the checked package")
+
+    # Parse the final sudoers with the actual packaged native parser, rather
+    # than matching the module's source or whitespace in generated rules.
+    subprocess.run(
+        [f"{sudo['package']}/bin/visudo", "-c", "-f", sudo["sudoersFile"]],
+        check=True, capture_output=True, text=True, timeout=15,
+    )
+    result = subprocess.run(
+        [f"{sudo['package']}/bin/cvtsudoers", "-f", "json", sudo["sudoersFile"]],
+        check=True, capture_output=True, text=True, timeout=15,
+    )
+    policy = json.loads(result.stdout)
+    rules = policy.get("User_Specs", [])
+    check([rule["User_List"] for rule in rules] == [
+        [{"username": "root"}], [{"usergroup": "wheel"}], [{"username": "admin"}],
+    ], "sudoers must contain only the default root/wheel rules and the admin rule")
+    # NixOS preserves its check flag and terminal-information paths. Accept
+    # these environment defaults, while requiring an explicit review of any
+    # Defaults directive that could override authentication or run-as policy.
+    for default in policy.get("Defaults", []):
+        for option in default.get("Options", []):
+            check(set(option).issubset({"operation", "env_keep"}),
+                  "unexpected sudoers Defaults require an authorization review")
+
+    passwordless = []
+    for rule in rules:
+        for command in rule.get("Cmnd_Specs", []):
+            options = {key: value for entry in command.get("Options", [])
+                       for key, value in entry.items()}
+            if options.get("authenticate", True) is False:
+                passwordless.append((rule, command))
+    check(len(passwordless) == 1, "exactly one explicit passwordless sudo rule is required")
+    rule, command = passwordless[0]
+    check(rule["User_List"] == [{"username": "admin"}],
+          "passwordless sudo must authorize only admin")
+    check(rule["Host_List"] == [{"hostname": "ALL"}], "admin maintenance must work on this host")
+    check(command.get("runasusers") == [{"username": "root"}],
+          "the passwordless admin rule must target root")
+    check(command.get("Commands") == [{"command": "ALL"}],
+          "admin must be able to open a root login shell and run maintenance commands")
 
 
 def check_configuration(name, facts):
@@ -120,7 +182,8 @@ def check_configuration(name, facts):
         check(set(effective.get("hostkey", [])) == set(facts["hostKeyFiles"]),
               "the daemon must use the host-key paths configured for generation")
 
-    print(f"{name}: host-key ordering, rendered service and native OpenSSH admin-only public-key policy passed")
+    check_sudo(name, facts)
+    print(f"{name}: host-key ordering, native SSH policy and admin-only passwordless sudo checks passed")
 
 
 def main(argv=None):
@@ -128,7 +191,8 @@ def main(argv=None):
     if len(arguments) != 1:
         raise SystemExit("Usage: check_admin_ssh_nixos.py NIXOS_FACTS.json")
     configurations = json.loads(Path(arguments[0]).read_text(encoding="utf-8"))
-    require(set(configurations) == {"live", "disk"}, "both live and disk configurations must be checked")
+    require(set(configurations) == {"live", "disk", "diagnostic"},
+            "live, disk and diagnostic configurations must all be checked")
     for name, facts in sorted(configurations.items()):
         check_configuration(name, facts)
     return 0

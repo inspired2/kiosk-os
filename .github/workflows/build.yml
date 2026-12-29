@@ -15,6 +15,7 @@ on:
       - feat/nixos-26.11
       - diagnostic/nixos-26.11
       - feat/persistent-remote-config
+      - fix/admin-sudo
     tags: [ 'v*' ]
   pull_request:
     branches: [ main, master ]
@@ -77,8 +78,16 @@ jobs:
       - name: Check USB volume-label decoding
         run: nix build --no-link .#checks.x86_64-linux.usb-automount
 
-      - name: Check SSH configuration and administrator keys
+      - name: Check SSH keys and administrator sudo policy
         run: nix build --no-link .#checks.x86_64-linux.admin-ssh
+
+      - name: Check SSH administrator root access and kiosk denial
+        run: |
+          if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then
+            echo "The administrator sudo VM requires accessible KVM on this runner." >&2
+            exit 1
+          fi
+          nix build --no-link -L .#checks.x86_64-linux.admin-sudo-vm
 
       - name: Check live, diagnostic and installed hardware firmware
         run: nix build --no-link -L .#checks.x86_64-linux.hardware-firmware

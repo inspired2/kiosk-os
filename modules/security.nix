@@ -35,6 +35,6 @@
   # Disable core dumps
   systemd.coredump.enable = false;
 
-  # No sudo for kiosk user
-  security.sudo.enable = false;
+  # Privileged maintenance is restricted to admin in admin.nix. The kiosk
+  # account remains outside wheel and cannot execute the sudo wrappers.
 }

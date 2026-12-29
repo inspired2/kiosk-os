@@ -178,7 +178,11 @@
         configurations = {
           live = kioskIso.config;
           disk = kioskDisk.config;
+          diagnostic = kioskDiagnosticIso.config;
         };
+      };
+      admin-sudo-vm = import ./lib/kiosk-admin-sudo-check.nix {
+        pkgs = kioskIso.pkgs;
       };
       hardware-firmware = import ./lib/kiosk-firmware-check.nix {
         pkgs = kioskIso.pkgs;

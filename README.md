@@ -6,6 +6,11 @@
 See the [release notes](docs/releases/v2.1.1.md) and
 [release procedure](docs/releasing.md).
 
+The `fix/admin-sudo` branch prepares the **v2.1.2 image update**, adding
+passwordless root maintenance for the SSH administrator. See the
+[update notes](docs/releases/v2.1.2.md) and
+[SSH maintenance instructions](docs/ssh-administration.md#root-maintenance-with-sudo-v212-and-later).
+
 This release adds persistent last-good remote configuration on installed kiosks.
 It retains the pinned NixOS 26.11 base and the browser startup, hardware firmware
 and configuration fixes validated during the upgrade.

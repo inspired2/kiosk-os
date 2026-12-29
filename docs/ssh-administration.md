@@ -74,8 +74,40 @@ with `-i`, not the `.pub` file. The SSH client may ask for that private key's
 passphrase. That is different from a password for the kiosk account.
 
 Password login, keyboard-interactive authentication and direct root SSH login
-are disabled. Only `admin` can log in by SSH. This repair does not enable
-passwordless sudo; the project's existing disabled-sudo policy is unchanged.
+are disabled. Only `admin` can log in by SSH.
+
+## Root maintenance with sudo (v2.1.2 and later)
+
+After connecting as `admin`, open a root login shell with:
+
+```bash
+sudo -i
+```
+
+No password is required. Check the effective account with `whoami` (it should
+print `root`), then use `exit` to return to the `admin` shell. A second `exit`
+closes the SSH session. For an individual administrative command, use `sudo`,
+for example:
+
+```bash
+sudo journalctl -b -u cage-tty1 --no-pager -n 150
+```
+
+Every accepted `admin_ssh_key` grants access to the same `admin` account and
+therefore full root maintenance privileges. The explicit passwordless rule is
+for `admin` running commands as root; membership in `wheel` alone does not
+receive passwordless access. The browser's `kiosk` account is outside `wheel`
+and cannot execute the privileged `sudo` or `sudoedit` wrappers.
+
+Root and admin passwords remain locked. Use `sudo -i` for maintenance; `su -`
+requires a root password, and no default root password is supplied. Direct
+root SSH login remains disabled.
+
+This behavior requires an image containing the v2.1.2 change. Earlier images
+disable sudo globally; adding a line to `kiosk.conf` cannot enable it. Existing
+`admin_ssh=yes` and `admin_ssh_key` settings are sufficient after installing the
+updated image. The persistent last-good configuration rules still apply to
+SSH keys, including their maintenance privileges, during a server outage.
 
 ## Enable, disable and port behavior
 
@@ -166,19 +198,25 @@ usually enough to identify a setup problem.
 ## Verification
 
 The native `admin-ssh` Nix check runs public-key parsing and multiple-key tests
-with the packaged `ssh-keygen`. It also checks the actual generated live and
-disk `sshd` configurations using `sshd -G -T`, together with the generated
+with the packaged `ssh-keygen`. It also checks the actual generated live,
+installed and diagnostic `sshd` configurations using `sshd -G -T`, together
+with the generated
 systemd service and firewall configuration. The check verifies that the
 separate host-key service runs before `sshd` and that the daemon uses the
 configured host-key paths while retaining the administrator-key startup gate.
+It validates the generated sudoers policy and privileged wrapper permissions.
+The separate `admin-sudo-vm` check exercises an actual administrator SSH login,
+passwordless root commands, and denial to the kiosk account.
 
 ```bash
 python3 -m unittest discover -s tests
 nix build --no-link .#checks.x86_64-linux.admin-ssh
+nix build --no-link -L .#checks.x86_64-linux.admin-sudo-vm
 ```
 
 On a rebuilt kiosk, check that each configured private key can log in, an
 unconfigured key is refused, and setting `admin_ssh=no` stops the listener after
 reboot. Remove one of two configured keys and reboot: only the remaining key
-should authenticate. Browser reset and USB-only upload behavior should remain
-available during an administrator session.
+should authenticate. Verify `sudo -n id -u` prints `0` and `sudo -i` opens a root
+shell without a password prompt. Browser reset and USB-only upload behavior
+should remain available during an administrator session.

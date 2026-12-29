@@ -22,6 +22,21 @@ let
       then config.systemd.units."sshd-keygen.service".text
       else "";
     adminIsNormalUser = config.users.users.admin.isNormalUser;
+    sudo = {
+      enabled = config.security.sudo.enable;
+      execWheelOnly = config.security.sudo.execWheelOnly;
+      wheelNeedsPassword = config.security.sudo.wheelNeedsPassword;
+      adminGroups = [ config.users.users.admin.group ] ++ config.users.users.admin.extraGroups;
+      kioskGroups = [ config.users.users.kiosk.group ] ++ config.users.users.kiosk.extraGroups;
+      package = "${config.security.sudo.package}";
+      sudoersFile = config.environment.etc.sudoers.source;
+      wrappers = builtins.listToAttrs (map (name: {
+        inherit name;
+        value = let wrapper = config.security.wrappers.${name}; in {
+          inherit (wrapper) owner group setuid permissions source;
+        };
+      }) [ "sudo" "sudoedit" ]);
+    };
     sshdExecutable = "${config.services.openssh.package}/bin/sshd";
     sshdConfig = config.environment.etc."ssh/sshd_config".source;
     unitText = config.systemd.units."sshd.service".text;
@@ -44,5 +59,5 @@ pkgs.runCommand "kiosk-admin-ssh-check" {
 
   mkdir -p "$out"
   cp ${factsFile} "$out/nixos-facts.json"
-  printf 'Runtime SSH key tests, host-key service ordering and live/disk native OpenSSH policy checks passed.\n' > "$out/result.txt"
+  printf 'Runtime SSH key tests, host-key service ordering, native OpenSSH and admin sudo policy checks passed for live, disk and diagnostic images.\n' > "$out/result.txt"
 ''

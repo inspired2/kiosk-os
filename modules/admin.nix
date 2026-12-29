@@ -51,4 +51,26 @@ in
     extraGroups = [ "wheel" ];
     openssh.authorizedKeys.keys = [ ];
   };
+
+  # SSH keys authorize the administrator account. Allow that account to open
+  # a root maintenance shell without creating a shared account/root password.
+  # The kiosk user cannot execute the privileged wrappers, and wheel membership
+  # alone does not grant passwordless elevation to any other account.
+  security.sudo = {
+    enable = true;
+    execWheelOnly = true;
+    wheelNeedsPassword = true;
+    extraRules = [
+      {
+        users = [ "admin" ];
+        runAs = "root";
+        commands = [
+          {
+            command = "ALL";
+            options = [ "NOPASSWD" ];
+          }
+        ];
+      }
+    ];
+  };
 }

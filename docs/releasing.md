@@ -25,7 +25,7 @@ rejects a tag that differs from `v<version>` and requires a nonempty notes file.
 3. Run `nix build --no-link .#checks.x86_64-linux.python-regressions` and the
    native checks from the Build ISO workflow, then build `nix build .#iso` on a
    Linux build host. The display checks require working local display sockets;
-   the boot-diagnostics and configuration-cache VMs require accessible KVM.
+   the VM checks require accessible KVM.
    Alternatively, let the
    branch workflow execute these gates and the ISO build before tagging.
 4. Perform the kiosk acceptance checks relevant to the changes. Record any
@@ -55,9 +55,11 @@ For a version tag it:
 
 1. Checks the tag against `VERSION` and verifies the release notes.
 2. Runs the target-package Python regression suite, USB label decoding, SSH
-   configuration, hardware firmware, picker backend, GTK fallback guard,
+   configuration and administrator sudo policy, hardware firmware, picker
+   backend, GTK fallback guard,
    image previews, GTK dialog lifecycle, real Wayland picker startup, and the
-   boot-diagnostics FAT32 and offline-reboot configuration-cache VM checks.
+   administrator root-access, boot-diagnostics FAT32 and offline-reboot
+   configuration-cache VM checks.
    It then builds `nix build .#iso`, including the USB configuration-partition
    checks. These gates must not be skipped.
 3. Copies `result/iso/kiosk-os.iso` to
