@@ -40,15 +40,26 @@ For your existing configuration workflow:
 
 - If `kiosk_config` is absent/commented, put the settings in
   `KIOSK_CFG/kiosk.conf`.
-- If `kiosk_config` successfully downloads a remote file, that file replaces
-  the local configuration. Put `admin_ssh=yes` and **all** `admin_ssh_key` entries
-  in the remote file. Local administrator keys are not merged into it.
+- If `kiosk_config` selects a freshly accepted remote file or its matching
+  last-good cache, that file replaces the ordinary local configuration. Put
+  `admin_ssh=yes` and **all** `admin_ssh_key` entries in the remote file. Local
+  administrator keys are not merged into it.
 
 Reboot the kiosk after saving configuration changes. This also applies when
 adding or removing an administrator. The service does not continuously watch
 the configuration URL or file. Removing a key prevents future authentication
 after the new configuration is applied; it does not retroactively revoke an
 already established session. A reboot closes existing sessions.
+
+On installed systems with persistent configuration fallback, a failed remote
+request keeps the last accepted remote SSH settings, including the complete
+cached key set. Removing a key on the server only takes effect when the kiosk
+successfully accepts that updated configuration. If the server is unavailable,
+rebooting still uses the cached keys. To select a local administrative
+configuration, remove/comment `kiosk_config` in the local `KIOSK_CFG/kiosk.conf`,
+provide the intended local SSH settings, and reboot. See
+[Last good configuration](configuration.md#last-good-configuration-on-an-installed-kiosk)
+for cache lifetime and source-selection rules.
 
 ## Connect
 

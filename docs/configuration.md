@@ -5,7 +5,14 @@ kiosk-os uses a simple `key=value` configuration format. Lines starting with `#`
 ## Config Loading Order
 
 1. **USB partition** — If a partition labeled `KIOSK_CFG` exists on the boot drive, the file `kiosk.conf` is read from it
-2. **Remote URL** — If `kiosk_config=` is set, the remote config is fetched and overrides the local config
+2. **Remote URL** — If `kiosk_config=` is set locally, an accepted remote configuration replaces the ordinary local settings
+3. **Last good remote configuration** — If the request fails or its response is rejected, a saved configuration for that same URL is used
+4. **Local/default fallback** — If no matching usable cache exists, the local configuration remains active; the image's default is used when no local configuration is available
+
+The local `kiosk_config`, `auto_install`, and `boot_diagnostics` settings remain
+local authorities. Remote or cached copies cannot change them. Ordinary settings
+such as `homepage`, `locale`, `removable_devices`, and administrator SSH keys are
+not merged with the local file when a remote or cached configuration is selected.
 
 ## Network
 
@@ -30,11 +37,11 @@ kiosk-os uses a simple `key=value` configuration format. Lines starting with `#`
 | `whitelist` | domains (pipe-separated) | — | Only allow these domains. All others are blocked |
 | `right_mouse_click` | `yes`, `no` | `yes` | *Planned.* Allow right-click context menu |
 
-The Home button uses the same resolved `homepage` as the startup tab. A
-successfully fetched remote configuration supplies that URL; otherwise the
-existing local/default configuration is used. The destination must be permitted
-by your whitelist. The installer temporarily uses its own start/Home URL while
-its override is active.
+The Home button uses the same resolved `homepage` as the startup tab. An
+accepted remote configuration supplies that URL; if the request fails, a matching
+last-good configuration is preferred over the local/default configuration. The
+destination must be permitted by your whitelist. The installer temporarily uses
+its own start/Home URL while its override is active.
 
 Home performs normal navigation within the current session. Closing the final
 browser window starts the separate fresh session described in
@@ -129,7 +136,67 @@ scheduled_action=Monday-03:00 Tuesday-03:00 Wednesday-03:00 Thursday-03:00 Frida
 
 | Parameter | Values | Default | Description |
 |---|---|---|---|
-| `kiosk_config` | URL | — | Remote config URL. Fetched on every boot. Overrides local config |
+| `kiosk_config` | URL | — | Local bootstrap URL. Fetched on every boot; an accepted response overrides ordinary local settings, with a matching last-good cache as fallback |
+
+### Last good configuration on an installed kiosk
+
+No additional `kiosk.conf` switch is needed. Keep the remote URL in the local
+configuration on `KIOSK_CFG`, for example:
+
+```ini
+# Local fallback and the remote source used at each boot
+homepage=https://astrafoto.ru
+kiosk_config=http://192.168.0.98/kiosk.conf
+auto_install=no
+```
+
+When a download is accepted and the configuration loader finishes its apply
+steps, it atomically saves the remote configuration under
+`/var/lib/kiosk-config/last-good.json`. That directory is private to root
+(`0700`); the cache file is `0600`. The effective `/etc/kiosk/config` remains
+`root:kiosk 0640` so the browser and kiosk services can read it. The loader does
+not write the cache to the FAT `KIOSK_CFG` partition or to a browser profile.
+
+On an installed system, `/var/lib` resides on the persistent system disk. The
+saved configuration therefore survives reboot and browser-session reset. On a
+live ISO, the writable root is temporary: any cache is lost when that live
+system reboots. Reinstalling and reformatting the system disk also removes the
+cache; the rebuilt kiosk must obtain its first accepted remote configuration
+again, or use its local fallback.
+
+The connection timeout is 10 seconds and the complete request is bounded to
+30 seconds. A timeout, connection failure, HTTP error, or rejected response
+does not replace the previous cache. If writing a new cache fails, the valid
+download can still be used for the current boot, but persistence of that new
+configuration has not succeeded.
+
+The cache is bound to the exact local URL. Changing that URL prevents use of
+the previous URL's cache. Commenting out or removing `kiosk_config` selects
+local configuration and bypasses the remote cache. The local URL is retained
+in the effective configuration so installation does not lose it when copying
+the configuration onto the target disk.
+
+Remote acceptance checks cover bounded UTF-8 text (at most 1 MiB), `key=value`
+structure, a nonempty `homepage`, and duplicate singleton settings. Repeated
+`admin_ssh_key` entries remain supported, and unknown or planned keys remain
+permitted. Empty files, HTML error pages, and malformed responses cannot
+overwrite a saved configuration. This checks configuration content and loader
+completion; it does not verify that a website is reachable, Wi-Fi credentials
+are correct, or every configured service is healthy.
+
+The journal reports whether the loader selected a fresh remote configuration,
+the last-good cache, or local settings, without printing the remote URL or its
+credentials. This remains a boot-time operation; changes on the server are not
+continuously polled.
+
+One rebuilt image containing this feature is required. Editing `kiosk.conf`
+cannot add persistent fallback to an older image. The regression check for the
+installed-system behavior uses the production loader with a controlled HTTP
+server and verifies cache recovery across a real VM reboot:
+
+```bash
+nix build --no-link .#checks.x86_64-linux.config-cache-vm
+```
 
 ## Installation
 
@@ -174,8 +241,11 @@ identical keys are installed once. Every active entry must be valid. SSH remains
 off if the setting is absent/disabled, no key is supplied, or any key is invalid.
 
 These settings are read from the effective configuration after local/remote
-loading. If `kiosk_config` fetches a remote file, put the SSH settings and all
-keys in that file. Reboot after changing them. Connect as `admin`, using the
+loading. If `kiosk_config` selects a remote file or its matching last-good
+cache, that configuration supplies the SSH settings and all keys. Put the SSH
+settings in the remote file and reboot to apply changes. If the server is
+unavailable, the cached key set remains active until a new configuration is
+accepted; a reboot alone does not apply unavailable server changes. Connect as `admin`, using the
 matching private key on your PC. Password and root SSH logins are disabled.
 See [SSH administration](ssh-administration.md) for setup, multiple-key
 management and connection troubleshooting. Older images without this fix must

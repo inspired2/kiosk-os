@@ -29,6 +29,8 @@ class ConfigFetcher(unittest.TestCase):
         self.curl_report = self.base / "curl.json"
         self.media_report = self.base / "media-calls.txt"
         self.ownership_report = self.base / "ownership.json"
+        self.cache_dir = self.base / "persistent-cache"
+        self.pending = self.base / "runtime-cache" / "pending.json"
         self.remote_url = "https://config.example/kiosk.conf?token=not-for-logs"
         self.local_text = (
             "connection=wired\n"
@@ -43,7 +45,8 @@ from pathlib import Path
 import sys
 Path(os.environ["TEST_CURL_REPORT"]).write_text(json.dumps(sys.argv[1:]))
 Path(sys.argv[sys.argv.index("-o") + 1]).write_text(
-    "homepage=https://remote.example\nbrowser_mode=fullscreen\nauto_install=yes\n")
+    os.environ.get("TEST_CURL_BODY",
+                   "homepage=https://remote.example\nbrowser_mode=fullscreen\nauto_install=yes\n"))
 raise SystemExit(int(os.environ["TEST_CURL_EXIT"]))
 ''')
         self.noop = self.make_executable("noop", "raise SystemExit(0)\n")
@@ -73,11 +76,15 @@ with Path(os.environ["TEST_MEDIA_REPORT"]).open("a") as report:
             "/dev/disk/by-label/KIOSK_CFG": str(self.base / "absent-usb-device"),
             "/mnt/kiosk-cfg": str(self.base / "usb-mount"),
             "/run/kiosk-boot-diagnostics": str(self.base / "boot-diagnostics"),
+            "/var/lib/kiosk-config": str(self.cache_dir),
+            "/run/kiosk-config": str(self.pending.parent),
             "/etc/wpa_supplicant.conf": str(self.base / "wpa_supplicant.conf"),
             "/etc/localtime": str(self.base / "localtime"),
             "/etc/udev/rules.d": str(self.base / "udev-rules"),
             "/etc/chromium/policies/managed": str(self.base / "policies"),
             "${pkgs.curl}/bin/curl": str(self.curl),
+            "${pkgs.python3}/bin/python3": sys.executable,
+            "${../scripts/kiosk-config-cache.py}": str(ROOT / "scripts/kiosk-config-cache.py"),
             "${pkgs.wpa_supplicant}/bin/wpa_passphrase": str(self.noop),
             "${pkgs.coreutils}/bin/chown": str(self.chown),
             "${pkgs.coreutils}/bin/chmod": "chmod",
@@ -99,18 +106,21 @@ with Path(os.environ["TEST_MEDIA_REPORT"]).open("a") as report:
         path.chmod(0o700)
         return path
 
-    def run_fetcher(self, curl_exit, *, create_existing=True, mask=0o022):
+    def run_fetcher(self, curl_exit, *, create_existing=True, mask=0o022, remote_body=None):
         self.ownership_report.unlink(missing_ok=True)
         if create_existing:
             self.config.write_text(self.local_text)
+        environment = os.environ | {
+            "TEST_CURL_REPORT": str(self.curl_report),
+            "TEST_CURL_EXIT": str(curl_exit),
+            "TEST_MEDIA_REPORT": str(self.media_report),
+            "TEST_OWNERSHIP_REPORT": str(self.ownership_report),
+        }
+        if remote_body is not None:
+            environment["TEST_CURL_BODY"] = remote_body
         return subprocess.run(
             ["bash", str(self.launcher)],
-            env=os.environ | {
-                "TEST_CURL_REPORT": str(self.curl_report),
-                "TEST_CURL_EXIT": str(curl_exit),
-                "TEST_MEDIA_REPORT": str(self.media_report),
-                "TEST_OWNERSHIP_REPORT": str(self.ownership_report),
-            },
+            env=environment,
             capture_output=True, text=True, timeout=5, umask=mask,
         )
 
@@ -135,7 +145,8 @@ with Path(os.environ["TEST_MEDIA_REPORT"]).open("a") as report:
                 self.assertEqual(self.config.read_text(), self.local_text)
                 self.assert_published_permissions()
                 self.assertFalse(Path(str(self.config) + ".remote").exists())
-                self.assertIn("Remote config fetch failed, using local", completed.stdout)
+                self.assertIn("Remote config fetch failed", completed.stdout)
+                self.assertIn("No usable saved remote configuration; using local", completed.stdout)
                 self.assertIn("[kiosk-config] Configuration complete", completed.stdout)
                 self.assertNotIn(self.remote_url, completed.stdout + completed.stderr)
 
@@ -145,7 +156,8 @@ with Path(os.environ["TEST_MEDIA_REPORT"]).open("a") as report:
         self.assert_bounded_request()
         self.assertEqual(self.config.read_text(),
                          "homepage=https://remote.example\n"
-                         "browser_mode=fullscreen\nauto_install=no\n")
+                         f"browser_mode=fullscreen\nkiosk_config={self.remote_url}\n"
+                         "auto_install=no\n")
         self.assertFalse(Path(str(self.config) + ".remote").exists())
         self.assert_published_permissions()
         self.assertIn("[kiosk-config] Remote config loaded", completed.stdout)
@@ -186,8 +198,10 @@ with Path(os.environ["TEST_MEDIA_REPORT"]).open("a") as report:
                 completed = self.run_fetcher(curl_exit, create_existing=False, mask=0o077)
                 self.assertEqual(completed.returncode, 0, completed.stderr)
                 expected = ("homepage=https://remote.example\nbrowser_mode=fullscreen\n"
-                            "auto_install=no\n") if curl_exit == 0 else self.local_text
+                            f"kiosk_config={self.remote_url}\nauto_install=no\n")
                 self.assertEqual(self.config.read_text(), expected)
+                if curl_exit:
+                    self.assertIn("Using last known good remote configuration", completed.stdout)
                 self.assert_published_permissions()
                 self.assertEqual(snapshot.read_text(), self.local_text)
                 self.assertEqual(stat.S_IMODE(snapshot.stat().st_mode), 0o600)
@@ -239,6 +253,69 @@ with Path(os.environ["TEST_MEDIA_REPORT"]).open("a") as report:
         self.assertEqual(completed.returncode, 0, completed.stderr)
         self.assertEqual(self.config.read_text(), self.local_text)
         self.assertNotIn("Using local configuration snapshot", completed.stdout)
+
+    def test_installer_copy_retains_remote_bootstrap_for_later_boots(self):
+        completed = self.run_fetcher(0)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        # The real installer copies the effective file onto installed KIOSK_CFG.
+        installed_config = self.config.read_text()
+        self.assertIn(f"kiosk_config={self.remote_url}\n", installed_config)
+        (self.base / "absent-usb-device").touch()
+        mountpoint = self.base / "usb-mount"
+        mountpoint.mkdir()
+        (mountpoint / "kiosk.conf").write_text(installed_config)
+        self.config.unlink()
+        completed = self.run_fetcher(0, create_existing=False,
+                                     remote_body="homepage=https://updated.example\n")
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertIn("homepage=https://updated.example\n", self.config.read_text())
+        self.assertIn(f"kiosk_config={self.remote_url}\n", self.config.read_text())
+        self.assert_published_permissions()
+        self.assertEqual((mountpoint / "kiosk.conf").read_text(), installed_config)
+
+    def test_failed_apply_does_not_promote_pending_config_and_unmounts_media(self):
+        completed = self.run_fetcher(0)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        cache = self.cache_dir / "last-good.json"
+        saved = cache.read_bytes()
+        (self.base / "absent-usb-device").touch()
+        mountpoint = self.base / "usb-mount"
+        mountpoint.mkdir()
+        (mountpoint / "kiosk.conf").write_text(self.local_text)
+        fail = self.make_executable("failed-apply", "raise SystemExit(1)\n")
+        self.launcher.write_text(self.launcher.read_text().replace(str(self.noop), str(fail)))
+        completed = self.run_fetcher(0, remote_body=(
+            "homepage=https://not-applied.example\nconnection=wifi\n"
+            "wifi_ssid=fixture-network\nwifi_password=fixture-password\n"))
+        self.assertNotEqual(completed.returncode, 0)
+        self.assertEqual(cache.read_bytes(), saved)
+        self.assertFalse(self.pending.exists())
+        self.assertEqual(len(self.media_report.read_text().splitlines()), 2)
+        self.assertNotIn("Configuration complete", completed.stdout)
+
+        self.config.unlink()
+        completed = self.run_fetcher(22, create_existing=False)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertIn("homepage=https://remote.example\n", self.config.read_text())
+        self.assert_published_permissions()
+        self.assertEqual(cache.read_bytes(), saved)
+
+    def test_cached_settings_keep_current_local_install_and_diagnostics_controls(self):
+        completed = self.run_fetcher(0)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        cache = self.cache_dir / "last-good.json"
+        saved = cache.read_bytes()
+        self.local_text = self.local_text.replace("auto_install=no", "auto_install=yes")
+        self.local_text += "boot_diagnostics=no\n"
+        completed = self.run_fetcher(28)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        effective = self.config.read_text().splitlines()
+        self.assertIn("homepage=https://remote.example", effective)
+        self.assertIn("auto_install=yes", effective)
+        self.assertIn("boot_diagnostics=no", effective)
+        self.assertEqual(sum(line.startswith("auto_install=") for line in effective), 1)
+        self.assertEqual(cache.read_bytes(), saved)
+        self.assert_published_permissions()
 
 
 if __name__ == "__main__":

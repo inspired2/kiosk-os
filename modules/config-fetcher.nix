@@ -7,8 +7,18 @@ let
 
     CONFIG_DIR="/etc/kiosk"
     CONFIG_FILE="$CONFIG_DIR/config"
+    CACHE_DIR="/var/lib/kiosk-config"
+    PENDING_CONFIG="/run/kiosk-config/pending.json"
     USB_CONFIG_FILE=""
     USB_CONFIG_MOUNT_USED="no"
+
+    cleanup() {
+      rm -f "$PENDING_CONFIG" 2>/dev/null || true
+      if [ "$USB_CONFIG_MOUNT_USED" = "yes" ]; then
+        umount /mnt/kiosk-cfg 2>/dev/null || true
+      fi
+    }
+    trap cleanup EXIT
 
     # 1. Check for config on USB partition labeled KIOSK_CFG
     # Optional diagnostics owns a writable mount. Use its private, exact-byte
@@ -45,21 +55,13 @@ let
       LOCAL_AUTO_INSTALL=$(grep -E "^auto_install=" "$CONFIG_FILE" | cut -d'=' -f2- | xargs || echo "")
     fi
 
-    # 4. Fetch remote config if kiosk_config URL is set
+    # 4. Select fresh remote settings, a matching last-good copy, or local.
+    # /var/lib persists on an installed root and is temporary on a live ISO.
+    # Staging is separate from committing so a failed apply cannot replace it.
     if [ -f "$CONFIG_FILE" ]; then
-      REMOTE_URL=$(grep -E "^kiosk_config=" "$CONFIG_FILE" | cut -d'=' -f2- | xargs || true)
-      if [ -n "$REMOTE_URL" ]; then
-        echo "[kiosk-config] Fetching remote config"
-        if ${pkgs.curl}/bin/curl -sfL "$REMOTE_URL" -o "$CONFIG_FILE.remote" \
-          --connect-timeout 10 --max-time 30; then
-          # Strip auto_install from remote config (security)
-          grep -v "^auto_install=" "$CONFIG_FILE.remote" > "$CONFIG_FILE"
-          echo "[kiosk-config] Remote config loaded"
-        else
-          echo "[kiosk-config] Remote config fetch failed, using local"
-        fi
-        rm -f "$CONFIG_FILE.remote"
-      fi
+      ${pkgs.python3}/bin/python3 ${../scripts/kiosk-config-cache.py} select \
+        --config "$CONFIG_FILE" --curl ${pkgs.curl}/bin/curl \
+        --cache-dir "$CACHE_DIR" --pending "$PENDING_CONFIG"
     fi
 
     # 5. Restore local auto_install setting
@@ -85,7 +87,7 @@ let
       WIFI_PASS=$(grep -E "^wifi_password=" "$CONFIG_FILE" | cut -d'=' -f2- | xargs || echo "")
 
       if [ "$CONNECTION" = "wifi" ] && [ -n "$WIFI_SSID" ]; then
-        echo "[kiosk-config] Configuring WiFi: $WIFI_SSID"
+        echo "[kiosk-config] Configuring WiFi"
         ${pkgs.wpa_supplicant}/bin/wpa_passphrase "$WIFI_SSID" "$WIFI_PASS" > /etc/wpa_supplicant.conf
       fi
     fi
@@ -116,14 +118,14 @@ let
       "URLAllowlist": [$ALLOW_LIST]
     }
     POLICY
-        echo "[kiosk-config] Whitelist applied: $WHITELIST"
+        echo "[kiosk-config] Whitelist applied"
       fi
     fi
 
+    # Commit only after the effective configuration was published and applied.
+    ${pkgs.python3}/bin/python3 ${../scripts/kiosk-config-cache.py} commit \
+      --cache-dir "$CACHE_DIR" --pending "$PENDING_CONFIG"
     echo "[kiosk-config] Configuration complete"
-    if [ "$USB_CONFIG_MOUNT_USED" = "yes" ]; then
-      umount /mnt/kiosk-cfg 2>/dev/null || true
-    fi
   '';
 in
 {
@@ -137,6 +139,10 @@ in
       Type = "oneshot";
       RemainAfterExit = true;
       ExecStart = "${configFetcherScript}";
+      StateDirectory = "kiosk-config";
+      StateDirectoryMode = "0700";
+      RuntimeDirectory = "kiosk-config";
+      RuntimeDirectoryMode = "0700";
     };
   };
 

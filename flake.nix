@@ -157,6 +157,7 @@
         nativeBuildInputs = [
           (kioskIso.pkgs.python3.withPackages (packages: [ packages.pillow ]))
           kioskIso.pkgs.openssh
+          kioskIso.pkgs.curl
         ];
       } ''
         # Exercise the scripts with the interpreter and decoder shipped in
@@ -190,6 +191,9 @@
       boot-diagnostics-vm = import ./lib/kiosk-boot-diagnostics-check.nix {
         pkgs = kioskIso.pkgs;
         kioskConfig = kioskIso.config;
+      };
+      config-cache-vm = import ./lib/kiosk-config-cache-check.nix {
+        pkgs = kioskIso.pkgs;
       };
       usb-picker-gtk-guard = usbPicker.guard.tests;
       usb-picker-gtk-lifecycle = usbPicker.guard.lifecycleTests;
