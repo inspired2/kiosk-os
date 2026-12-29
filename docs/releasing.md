@@ -1,7 +1,8 @@
 # Releasing kiosk-os
 
-`main` is the release branch. The current release configuration is **2.0.1**,
-tagged **`v2.0.1`**. Earlier releases remain available as `v1.0.0` and `v1.1.0`.
+`main` is the release branch. The current release configuration is **2.1.1**,
+tagged **`v2.1.1`**. Earlier releases remain available as `v1.0.0`, `v1.1.0`
+and `v2.0.1`.
 Feature development continues on separate branches.
 
 ## Version metadata
@@ -24,18 +25,19 @@ rejects a tag that differs from `v<version>` and requires a nonempty notes file.
 3. Run `nix build --no-link .#checks.x86_64-linux.python-regressions` and the
    native checks from the Build ISO workflow, then build `nix build .#iso` on a
    Linux build host. The display checks require working local display sockets;
-   the boot-diagnostics VM requires accessible KVM. Alternatively, let the
+   the boot-diagnostics and configuration-cache VMs require accessible KVM.
+   Alternatively, let the
    branch workflow execute these gates and the ISO build before tagging.
 4. Perform the kiosk acceptance checks relevant to the changes. Record any
    remaining limits in the release notes.
 5. Commit the release configuration before creating an annotated tag.
 
-For v2.0.1, once `main` contains the reviewed merge and release configuration:
+For v2.1.1, once `main` contains the reviewed merge and release configuration:
 
 ```sh
 git switch main
-git tag -a v2.0.1 -m "kiosk-os v2.0.1"
-git push --atomic origin main refs/tags/v2.0.1
+git tag -a v2.1.1 -m "kiosk-os v2.1.1"
+git push --atomic origin main refs/tags/v2.1.1
 ```
 
 Do not recreate the tag if it already exists. When importing a prepared Git
@@ -55,8 +57,9 @@ For a version tag it:
 2. Runs the target-package Python regression suite, USB label decoding, SSH
    configuration, hardware firmware, picker backend, GTK fallback guard,
    image previews, GTK dialog lifecycle, real Wayland picker startup, and the
-   boot-diagnostics FAT32 VM checks. It then builds `nix build .#iso`, including
-   the USB configuration-partition checks. These gates must not be skipped.
+   boot-diagnostics FAT32 and offline-reboot configuration-cache VM checks.
+   It then builds `nix build .#iso`, including the USB configuration-partition
+   checks. These gates must not be skipped.
 3. Copies `result/iso/kiosk-os.iso` to
    `dist/kiosk-os-v<version>-x86_64.iso`.
 4. Generates and verifies `dist/SHA256SUMS`.
@@ -74,10 +77,10 @@ Version tags select the standard production image. The diagnostic image is
 selected only by a branch run named `diagnostic/nixos-26.11`, and is not the
 release asset.
 
-For v2.0.1 the intended assets are:
+For v2.1.1 the intended assets are:
 
 ```text
-kiosk-os-v2.0.1-x86_64.iso
+kiosk-os-v2.1.1-x86_64.iso
 SHA256SUMS
 ```
 

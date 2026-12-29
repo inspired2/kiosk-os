@@ -10,8 +10,8 @@
 
 ### 1. Download the ISO
 
-Download `kiosk-os-v2.0.1-x86_64.iso` and `SHA256SUMS` from the
-[v2.0.1 release](https://github.com/inspired2/kiosk-os/releases/tag/v2.0.1).
+Download `kiosk-os-v2.1.1-x86_64.iso` and `SHA256SUMS` from the
+[v2.1.1 release](https://github.com/inspired2/kiosk-os/releases/tag/v2.1.1).
 The assets are published after the tag's Build ISO workflow succeeds.
 
 Verify the two downloaded files in the same directory before flashing:
@@ -24,7 +24,7 @@ sha256sum --check SHA256SUMS
 
 **Linux / macOS:**
 ```bash
-sudo dd if=kiosk-os-v2.0.1-x86_64.iso of=/dev/sdX bs=4M status=progress
+sudo dd if=kiosk-os-v2.1.1-x86_64.iso of=/dev/sdX bs=4M status=progress
 sync
 ```
 
@@ -33,7 +33,7 @@ Replace `/dev/sdX` with your USB stick device. Use `lsblk` (Linux) or `diskutil 
 **Windows:**
 
 Use [Rufus](https://rufus.ie/) or [balenaEtcher](https://etcher.balena.io/):
-1. Select `kiosk-os-v2.0.1-x86_64.iso`
+1. Select `kiosk-os-v2.1.1-x86_64.iso`
 2. Select your USB stick
 3. Click "Flash"
 
@@ -71,8 +71,9 @@ partition layout is copied intact.
 
 Alternatively, host the config on a web server and set
 `kiosk_config=https://your-server.com/kiosk.conf` in the local file. The kiosk
-fetches it on every boot. Remote settings replace the local settings except
-for the local-only `auto_install` value, so include `homepage`,
+fetches it on every boot. Remote settings replace ordinary local settings;
+`kiosk_config`, `auto_install`, and `boot_diagnostics` remain locally controlled.
+Include `homepage`,
 `browser_mode=kiosk` and `removable_devices=yes` in the remote file too.
 
 ### 5. Boot
@@ -101,6 +102,14 @@ The internal disk has a separate FAT32 partition labeled `KIOSK_CFG`. To update 
 
 - **Remote config (recommended):** Set `kiosk_config=https://...` and update the file on your server
 - **Manual:** Boot from another USB/system, mount the `KIOSK_CFG` partition, edit `kiosk.conf`
+
+The installed system keeps the last accepted remote configuration across
+reboots. If the server is unavailable or returns invalid data, the saved
+configuration for the same URL is used. Without a usable cache, the kiosk uses
+its local configuration. Boot once with the server available after installation
+to establish this cache; reinstalling or formatting the system removes it.
+Removing `kiosk_config` selects the local file, and changing the URL prevents
+the previous URL's cache from being used. See [configuration](configuration.md).
 
 ## Updating the Config (USB Live)
 

@@ -2,12 +2,13 @@
 
 **Open-source kiosk operating system built on NixOS.**
 
-**Version 2.0.1** is maintained on `main` and released as the `v2.0.1` tag.
-See the [release notes](docs/releases/v2.0.1.md) and
+**Version 2.1.1** is maintained on `main` and released as the `v2.1.1` tag.
+See the [release notes](docs/releases/v2.1.1.md) and
 [release procedure](docs/releasing.md).
 
-This release uses the pinned NixOS 26.11 base and includes the browser startup,
-hardware firmware and configuration fixes validated during the upgrade.
+This release adds persistent last-good remote configuration on installed kiosks.
+It retains the pinned NixOS 26.11 base and the browser startup, hardware firmware
+and configuration fixes validated during the upgrade.
 See the [upgrade and hardware validation guide](docs/nixos-26.11-upgrade.md)
 for the dependency versions, validation evidence and remaining limitations.
 
@@ -20,7 +21,7 @@ Existing kiosk solutions like [Porteus Kiosk](https://porteus-kiosk.org/) have m
 ## Features
 
 - **Zero-config boot** — Flash USB, plug in, power on, done
-- **Remote configuration** — Manage all kiosks from a single config URL
+- **Remote configuration** — Manage all kiosks from a single config URL; installed kiosks retain the last good settings across reboots when the server is unavailable
 - **WiFi & Ethernet** — Automatic network setup via config
 - **Domain whitelist** — Restrict browser to approved domains only
 - **Session reset** — Closing the last browser window opens the homepage with a fresh temporary profile
@@ -48,8 +49,8 @@ Existing kiosk solutions like [Porteus Kiosk](https://porteus-kiosk.org/) have m
 
 ### 1. Download
 
-Download `kiosk-os-v2.0.1-x86_64.iso` and `SHA256SUMS` from the
-[v2.0.1 release](https://github.com/inspired2/kiosk-os/releases/tag/v2.0.1).
+Download `kiosk-os-v2.1.1-x86_64.iso` and `SHA256SUMS` from the
+[v2.1.1 release](https://github.com/inspired2/kiosk-os/releases/tag/v2.1.1).
 The release and assets appear after the tag's Build ISO workflow succeeds.
 
 Verify both files in the same directory:
@@ -72,7 +73,7 @@ See [configs/full.conf](configs/full.conf) for all available options.
 ### 3. Flash to USB
 
 ```bash
-sudo dd if=kiosk-os-v2.0.1-x86_64.iso of=/dev/sdX bs=4M status=progress
+sudo dd if=kiosk-os-v2.1.1-x86_64.iso of=/dev/sdX bs=4M status=progress
 sync
 ```
 
@@ -93,6 +94,12 @@ kiosk-os uses a simple `key=value` config format. The config can be:
 
 - **On the USB stick** (`KIOSK_CFG/kiosk.conf`, created when building the ISO)
 - **Fetched from a URL** on every boot (for fleet management)
+
+With `kiosk_config` set locally, an installed kiosk saves each accepted remote
+configuration after applying it. If a later fetch fails or returns invalid data,
+it uses the saved settings for the same URL. Without a usable cache, it falls
+back to the local configuration. Live USB sessions do not retain this cache
+across reboots. See the [configuration reference](docs/configuration.md).
 
 ```ini
 # Network
@@ -126,7 +133,7 @@ Requires [Nix](https://nixos.org/download.html) with flakes enabled.
 ```bash
 git clone https://github.com/inspired2/kiosk-os.git
 cd kiosk-os
-git switch --detach v2.0.1
+git switch --detach v2.1.1
 nix build .#iso
 ```
 

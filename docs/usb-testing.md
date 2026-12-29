@@ -2,6 +2,10 @@
 
 ## Build and configuration
 
+The current [v2.1.1 release](releases/v2.1.1.md) adds persistent remote
+configuration and keeps the USB implementation and dependency pin from v2.0.1.
+The upgrade validation described below records the earlier v2.0.1 baseline.
+
 The v2.0.1 release retains the USB-only picker, image previews and Cyrillic
 volume-label support while upgrading the dependency pin to NixOS 26.11.
 See the [release notes](releases/v2.0.1.md) and
