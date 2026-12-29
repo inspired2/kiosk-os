@@ -92,10 +92,22 @@ pkgs.testers.runNixOSTest {
     with subtest("the same authorized key cannot log in as root or kiosk"):
         machine.fail(remote("root", "id -u"))
         machine.fail(remote("kiosk", "id -u"))
-        effective = machine.succeed("sshd -T").splitlines()
-        assert "passwordauthentication no" in effective
-        assert "kbdinteractiveauthentication no" in effective
-        assert "permitrootlogin no" in effective
+        # The pinned OpenSSH prints mixed-case directive names. Parse the
+        # policy as key/value pairs, as the native SSH check does, and inspect
+        # the same explicit configuration file used by the running service.
+        effective = {}
+        for line in machine.succeed("sshd -G -T -f /etc/ssh/sshd_config").splitlines():
+            fields = line.split(None, 1)
+            if len(fields) == 2:
+                effective[fields[0].lower()] = fields[1].strip()
+        for key, expected in {
+            "passwordauthentication": "no",
+            "kbdinteractiveauthentication": "no",
+            "permitrootlogin": "no",
+        }.items():
+            assert effective.get(key) == expected, (
+                f"sshd {key}: expected {expected!r}, got {effective.get(key)!r}"
+            )
 
     with subtest("disabling admin_ssh still prevents a new SSH session"):
         machine.succeed("systemctl stop sshd.service")
